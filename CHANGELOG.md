@@ -1,3 +1,12 @@
+## 2.64.1 — Memória: três pontas soltas da tela unificada
+
+> Resumo: Na tela de Memória, "chave salva" passa a valer por provedor, escolher o reranker não mexe no teto do recall e o endereço (Base URL) de um provedor deixa de ser apagado quando você edita outro campo.
+
+- **"Chave salva" é por provedor (#201).** O `key_set` só olhava se a variável do `.env` estava preenchida; com o decisor Local, a variável do Hindsight guarda a chave gerenciada (`bdk_…`) e a entrada do Hindsight vinha "já salva" no first-run. Agora `providers.key_present` só conta a chave quando o dono dela é o provedor gravado no slot (e a decisão segue a regra própria de cada provedor de nuvem). O mesmo vale para a chave do LLM Anthropic que contava como a da OpenAI e para a do Fireworks nos embeddings que contava como a da OpenAI. Sair do Local para o Hindsight sem a chave `hsk_…` continua recusado, antes de gravar.
+- **O teto do recall fica com o recall (#201).** Com o decisor no recall e teto 25, `brain memory providers set reranker --provider fireworks` gravava o padrão do provedor (50) na variável do teto, enquanto o config, o `providers show`, o painel e o `doctor` seguiam dizendo 25. Agora o teto do recall não é tocado; o do reranker (dito ou padrão) espera no cofre e volta quando o recall desliga.
+- **A Base URL não some ao editar o slot (#201).** Um LLM Fireworks ou Z.ai gravado com `--base-url` perdia o endereço quando qualquer campo do slot era editado e aplicado na tela, porque o campo só existia para o provedor `custom`. A tela passa a mostrar "Base URL (opcional)" nos provedores de fio openai (LLM, embeddings) e no reranker — vazio = o padrão do provedor, só o que difere dele volta ao campo — e o Aplicar devolve o endereço ao `set_slot`. O endereço de um provedor anterior (sem padrão no novo) deixa de ficar no `[memory]`.
+- **Faixa de log vazia.** Aplicar no modo "nenhuma" (resposta sem job) deixava uma faixa de log vazia na tela; agora ela só aparece quando há o que mostrar.
+- **Testes.** Direto nos limites dos validadores do payload (`_cands_in`, `_dims_in`, `_name_ok`, `_llm_models_in`) e no LLM apagado inteiro (`{provider, reconfigure: true}`), que a suíte não pisava.
 ## 2.64.0 — apagar goal ou projeto, e filtrar Goals e projetos por estado
 
 > Resumo: Em Goals e projetos agora dá para apagar um goal ou projeto criado por engano e filtrar a lista por estado (ativos, congelados, depois, finalizados), como nos cartões das Tarefas.
