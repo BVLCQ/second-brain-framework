@@ -32,6 +32,7 @@ from . import ids, util
 GOAL_RE = re.compile(rf"^##\s+(GOAL-\d+|{ids.LEGACY_GOAL_SRC})\s*[—–-]\s*(.+?)\s*$")
 PROJ_RE = re.compile(rf"^###\s+(PROJ-\d+|{ids.LEGACY_PROJ_SRC})\s*[—–-]\s*(.+?)\s*$")
 DELIV_RE = re.compile(rf"^(\s*-\s+\[)( |x|X|-)(\]\s+)(PROJ-\d+\.\d+|{ids.LEGACY_DELIV_SRC})\s+(.+?)\s*$")
+RETIRED_RE = re.compile(r"^[ \t]*<!--\s*removidos[^:>]*:\s*([^>]*?)\s*-->[ \t]*$", re.M)   # lápide: `<!-- removidos (…): GOAL-8 · PROJ-9 -->`
 META_RE = re.compile(r"^\s*-\s+([^\[\]:]{2,24}):\s*(.+?)\s*$")
 H2_RE = re.compile(r"^##\s+")
 
@@ -95,6 +96,7 @@ class Plan:
     projects: dict[str, Project] = field(default_factory=dict)
     deliverables: dict[str, Deliverable] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    retired: set[str] = field(default_factory=set)      # ids apagados por `plan remove`: o goals.md guarda a lápide, o id nunca volta
 
     def has(self, node: str) -> bool:
         node = ids.normalize(node)
@@ -224,6 +226,8 @@ def _strip_comments(lines: list[str]) -> list[str]:
 
 def parse(text: str) -> Plan:
     plan = Plan()
+    for m in RETIRED_RE.finditer(text):
+        plan.retired.update(ids.normalize(x) for x in re.split(r"\s*·\s*", m.group(1)) if x)
     goal: Goal | None = None
     proj: Project | None = None
     in_deliv = False                    # já passou de um entregável: sub-item recuado é nota dele, não metadado
@@ -360,16 +364,16 @@ def _next(prefix: str, keys) -> int:
 
 
 def next_goal_id(plan: Plan) -> str:
-    return ids.make("goal", _next("GOAL-", plan.goals))
+    return ids.make("goal", _next("GOAL-", [*plan.goals, *plan.retired]))
 
 
 def next_project_id(plan: Plan) -> str:
-    return ids.make("project", _next("PROJ-", plan.projects))
+    return ids.make("project", _next("PROJ-", [*plan.projects, *plan.retired]))
 
 
 def next_deliverable_id(plan: Plan, project_id: str) -> str:
     project_id = ids.normalize(project_id)
-    return f"{project_id}.{_next(re.escape(project_id) + r'[.]', plan.deliverables)}"
+    return f"{project_id}.{_next(re.escape(project_id) + r'[.]', [*plan.deliverables, *plan.retired])}"
 
 
 def _clean(value: str, what: str, forbid: str = "") -> str:
@@ -624,3 +628,57 @@ def edit_node(path: Path, node: str, **fields) -> list[tuple[str, str, str]]:
         raise util.BrainError(f"não consegui editar {node} em {path.name} no formato do parser — arquivo intacto", code=5)
     util.atomic_write(path, out)
     return changes
+
+
+# ── apagar nós (goal, projeto) ───────────────────────────────────────────────
+_TOMB_LINE = re.compile(r"^[ \t]*<!--\s*removidos[^:>]*:[^>]*-->[ \t]*$")
+
+
+def _id_key(i: str) -> tuple:
+    return (i.split("-")[0], tuple(int(n) for n in re.findall(r"\d+", i)))
+
+
+def remove_preview(text: str, node: str) -> tuple[str, list[str], list[str]]:
+    """O goals.md SEM o goal/projeto `node` (e o que mora dentro dele), sem gravar nada.
+
+    Devolve (texto novo, ids removidos — o nó, seus projetos e entregáveis, títulos dos removidos). Os ids saem do
+    arquivo mas ficam numa lápide de uma linha antes do primeiro goal (`<!-- removidos: GOAL-8 · PROJ-9 -->`): id
+    apagado não é reusado. Levanta BrainError se o nó não é goal/projeto ou se o resultado não passa pelo parser."""
+    node = ids.normalize(node)
+    lines = _lines(text)
+    plan = parse(text)
+    kind = node_kind(plan, node)
+    if kind is None:
+        raise util.BrainError(f"{node} não existe em goals.md", code=3)
+    if kind == "deliverable":
+        raise util.BrainError(f"{node} é entregável: apagar vale para goal e projeto — para tirá-lo da conta, "
+                              "cancele (`brain plan deliverable … --status cancelado`)", code=3)
+    clean = _strip_comments(lines)
+    rx, stop = (GOAL_RE, ("## ",)) if kind == "goal" else (PROJ_RE, ("## ", "### "))
+    start = next(i for i, c in enumerate(clean) if (m := rx.match(c)) and ids.normalize(m.group(1)) == node)
+    end = _section_end(lines, start, stop)
+    obj = plan.goals[node] if kind == "goal" else plan.projects[node]
+    projs = obj.projects if kind == "goal" else [obj]
+    gone = [node] + ([p.id for p in obj.projects] if kind == "goal" else []) + [d.id for p in projs for d in p.deliverables]
+    titles = [obj.title] + ([p.title for p in obj.projects] if kind == "goal" else [])
+    del lines[start:end]
+    if start > 0 and not lines[start - 1].strip() and (start >= len(lines) or not lines[start].strip()):
+        del lines[start - 1]                          # sem linha em branco dupla onde o bloco estava
+    lines = [ln for ln in lines if not _TOMB_LINE.match(ln)]     # a lápide antiga é refeita, com os ids de agora
+    retired = sorted(plan.retired | set(gone), key=_id_key)
+    tomb = f"<!-- removidos (ids não se reusam): {' · '.join(retired)} -->"
+    at = next((i for i, c in enumerate(_strip_comments(lines)) if H2_RE.match(c)), None)
+    if at is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", tomb]
+    else:
+        lines[at:at] = [tomb, ""]
+    out = "\n".join(lines) + "\n"
+    after = parse(out)
+    want = lambda d: [k for k in d if k not in gone]       # noqa: E731
+    if (list(after.goals) != want(plan.goals) or list(after.projects) != want(plan.projects)
+            or list(after.deliverables) != want(plan.deliverables) or after.retired != set(retired)
+            or len(after.warnings) > len(plan.warnings)):
+        raise util.BrainError(f"não consegui apagar {node} do goals.md no formato do parser — arquivo intacto", code=5)
+    return out, gone, titles

@@ -375,6 +375,7 @@ class ModelBuilder:
             "shares": [{"id": s.id, "report": s.report, "destination": s.destination, "status": s.status,
                         "link": s.link, "date": _iso(s.date)} for s in st.shares.values()],
             "plan_changes": [{**c, "date": _iso(c["date"])} for c in st.plan_changes],
+            "plan_retired": sorted(plan.retired),       # ids apagados (lápide do goals.md): o painel não reusa na prévia do próximo
             "plan_warnings": plan.warnings,
             "feedback": [{"id": f.id, "kind": f.kind, "title": f.title, "body": f.body,
                           "issue_title": _fb.issue_title(f), "issue_body": _fb.issue_body(f),

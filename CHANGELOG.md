@@ -1,4 +1,4 @@
-## 2.63.6 — Memória: três pontas soltas da tela unificada
+## 2.64.1 — Memória: três pontas soltas da tela unificada
 
 > Resumo: Na tela de Memória, "chave salva" passa a valer por provedor, escolher o reranker não mexe no teto do recall e o endereço (Base URL) de um provedor deixa de ser apagado quando você edita outro campo.
 
@@ -7,6 +7,15 @@
 - **A Base URL não some ao editar o slot (#201).** Um LLM Fireworks ou Z.ai gravado com `--base-url` perdia o endereço quando qualquer campo do slot era editado e aplicado na tela, porque o campo só existia para o provedor `custom`. A tela passa a mostrar "Base URL (opcional)" nos provedores de fio openai (LLM, embeddings) e no reranker — vazio = o padrão do provedor, só o que difere dele volta ao campo — e o Aplicar devolve o endereço ao `set_slot`. O endereço de um provedor anterior (sem padrão no novo) deixa de ficar no `[memory]`.
 - **Faixa de log vazia.** Aplicar no modo "nenhuma" (resposta sem job) deixava uma faixa de log vazia na tela; agora ela só aparece quando há o que mostrar.
 - **Testes.** Direto nos limites dos validadores do payload (`_cands_in`, `_dims_in`, `_name_ok`, `_llm_models_in`) e no LLM apagado inteiro (`{provider, reconfigure: true}`), que a suíte não pisava.
+## 2.64.0 — apagar goal ou projeto, e filtrar Goals e projetos por estado
+
+> Resumo: Em Goals e projetos agora dá para apagar um goal ou projeto criado por engano e filtrar a lista por estado (ativos, congelados, depois, finalizados), como nos cartões das Tarefas.
+
+- **Apagar goal/projeto (`brain plan remove`).** Gate como o resto da árvore (`--approval "ok"`; o formulário do painel e da TUI aprova ao confirmar). Sai do `goals.md` com o que está dentro, vira `plan.changed` no ledger e uma linha no `PLANNING/log.md`. Só vale para o que **ainda não tem histórico**: o ledger é append-only e `validate` confere cada evento contra o PLANNING, então um goal que ações, decisões, arquivos ou entregáveis já citam é recusado, com a saída certa na mensagem (`plan edit … --status finalizado`, ou congelado/depois). O CLI mede isso rodando a própria auditoria contra o goals.md sem o nó. Entregável não se apaga (cancela-se), e o noturno não apaga.
+- **O id não volta.** O que sai ganha uma lápide de uma linha antes do primeiro goal (`<!-- removidos (ids não se reusam): GOAL-8 · PROJ-9 -->`); o próximo `GOAL-#`/`PROJ-#`/`PROJ-#.#` pula esses números, no CLI, na TUI e na prévia do painel (`plan_retired` no modelo, com default para instâncias antigas).
+- **Painel: filtro por estado.** Quatro cartões acima das colunas (Ativos · Congelados · Depois · Finalizados, com goals e projetos de cada um), no mesmo desenho da visão geral das Tarefas: clique soma o recorte, de novo tira, "limpar filtros" volta ao normal; a escolha fica guardada no navegador. Segue a aba de estado da TUI: goal no estado abre com todos os projetos; projeto no estado aparece dentro do goal, como contexto. O item aberto nunca some da coluna e as setas respeitam o filtro.
+- **Apagar no painel e na TUI.** Tecla `d` (e botão **apagar**, com selo de gate) em goal e projeto; o formulário `plan.remove` é o mesmo nas duas pontas. A ponte aceita `plan remove`.
+- Testes em `tests/test_plan_remove.py`; guia de comandos e tour do painel atualizados.
 
 ## 2.63.5 — o decisor local sobe no launchd
 

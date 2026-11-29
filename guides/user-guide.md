@@ -763,7 +763,12 @@ por uma versão.
   gate · projeto → entregável · entregável → ação já ligada), `G` novo goal
   (gate), `e` edita (goal/projeto com gate), `space`/`s` marcam o entregável
   feito ou mudam o estado, `P` declara % de goal ou projeto, `S` exporta,
-  `N` deixa uma nota ligada ao item. Cada tecla tem botão (barra do
+  `N` deixa uma nota ligada ao item, `d` apaga goal ou projeto **sem histórico**
+  (gate; com histórico o Brain recusa e manda finalizar ou congelar). Quatro
+  cartões no topo (Ativos · Congelados · Depois · Finalizados) filtram as
+  colunas por estado — clique soma, de novo tira, "limpar filtros" volta; goal
+  no estado abre com todos os projetos e projeto no estado aparece dentro do
+  goal. Cada tecla tem botão (barra do
   detalhe, `+` no topo de cada coluna e a barra de teclas). Arquivos aparecem
   **uma vez, no nível certo**: no entregável, os que o `/dump` ligou a ele
   (`--deliverable`); no projeto, os gerais ("Do projeto"); no goal, a soma.
