@@ -65,6 +65,7 @@ CMD_CATALOG = [               # paleta de comandos: nome, linha da CLI, (face, p
     ("Marcar entregável", "brain plan deliverable PROJ-#.# --status …", (0, 3, 0, "space")),
     ("Declarar progresso", "brain progress GOAL-1 45", (0, 3, 0, "P")),
     ("Editar goal / projeto / entregável", 'brain plan edit GOAL-#|PROJ-#|PROJ-#.# … [--approval "ok"]', (0, 3, 0, "e")),
+    ("Apagar goal / projeto sem histórico (gate)", 'brain plan remove GOAL-#|PROJ-# --approval "ok"', (0, 3, 0, "d")),
     ("Mudança estrutural (gate)", 'brain plan log --diff … --approval "ok"', (0, 3, 0, "E")),
     ("Novo goal (gate)", 'brain plan add-goal "…" --approval "ok"', (0, 3, 0, "G")),
     ("Novo projeto / entregável / ação no item (n)", "brain plan add-project|add-deliverable · brain action open", (0, 3, 0, "n")),
@@ -1096,6 +1097,8 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
             add("G", "novo goal", self.f_new_goal, gate=True)
             if w(it):
                 add("e", "editar", self.f_edit_node, gate=not every and it.kind in ("g", "p"))
+            if w(it and it.kind in ("g", "p")):
+                add("d", "apagar", self.f_remove_node, gate=True)
             if w(it and it.kind == "d"):
                 add("space", "feito", self.toggle_done)
                 add("s", "estado", self.f_deliv_state)
@@ -1411,6 +1414,12 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
             self.open_form("project.edit", ctx)
         else:
             self.open_form("deliverable.edit", ctx)
+
+    def f_remove_node(self) -> None:
+        """Painel 3, `d`: apaga o goal/projeto selecionado (gate: confirmar aprova). Com histórico no ledger a CLI recusa."""
+        it = self.cur()
+        if it is not None and it.kind in ("g", "p"):
+            self.open_form("plan.remove", {"id": it.id, "title": it.data["title"]})
 
     def f_new_action(self, pre: dict | None = None) -> None:
         pre = pre or {}

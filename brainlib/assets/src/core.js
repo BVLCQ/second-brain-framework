@@ -79,6 +79,7 @@ function normalizeBrain(m){
   m.goals = m.goals || []; if (!Array.isArray(m.goals)) m.goals = [];
   m.goals = m.goals.map(g => Object.assign({health_from: null, health_reason: "", projects: [], progress: {pct: null, done: 0, total: 0}}, g));
   m.projects = m.projects || []; if (!Array.isArray(m.projects)) m.projects = [];
+  m.plan_retired = m.plan_retired || []; if (!Array.isArray(m.plan_retired)) m.plan_retired = [];
   m.decisions = m.decisions || []; if (!Array.isArray(m.decisions)) m.decisions = [];
   m.artifacts = m.artifacts || []; if (!Array.isArray(m.artifacts)) m.artifacts = [];
   m.shares = m.shares || []; if (!Array.isArray(m.shares)) m.shares = [];
@@ -1265,9 +1266,9 @@ const colsBtn = (k, label, id, o) => { o = o || {};
 function colsBar(it){
   const id = it.id;
   if (it.kind === "goal") return '<div class="cols-bar">' + colsBtn("n", "projeto", id, {gate: true}) + colsBtn("e", "editar", id, {gate: true}) +
-    colsBtn("P", "declarar %", id) + colsBtn("S", "exportar", id) + colsBtn("N", "nota", id) + "</div>";
+    colsBtn("P", "declarar %", id) + colsBtn("S", "exportar", id) + colsBtn("N", "nota", id) + colsBtn("d", "apagar", id, {gate: true}) + "</div>";
   if (it.kind === "project") return '<div class="cols-bar">' + colsBtn("n", "entregável", id) + colsBtn("e", "editar", id, {gate: true}) +
-    colsBtn("P", "declarar %", id) + colsBtn("S", "exportar", id) + colsBtn("N", "nota", id) + "</div>";
+    colsBtn("P", "declarar %", id) + colsBtn("S", "exportar", id) + colsBtn("N", "nota", id) + colsBtn("d", "apagar", id, {gate: true}) + "</div>";
   const done = it.node.status === "feito";
   return '<div class="cols-bar">' + colsBtn("space", done ? "desmarcar feito" : "marcar feito", id, {primary: !done && it.node.status !== "cancelado"}) +
     colsBtn("s", "estado", id) + colsBtn("e", "editar", id) + colsBtn("n", "ação", id) + colsBtn("N", "nota", id) + "</div>";
@@ -1334,21 +1335,65 @@ function colsPreview(key, base){
     '<div class="pv-b">' + (tab === "resumo" && d.summary ? '<p class="pv-sum">' + esc(d.summary) + "</p>" : "") + '<div class="pv-doc"><p class="muted">carregando…</p></div></div>' +
     '<p class="pv-f"><code>' + esc(rel) + "</code></p></div>";
 }
+// filtro por estado (goals e projetos): cartões como a visão geral das Tarefas; nenhum marcado = todos
+const COLS_STAT_KEY = "brain.cols.status";
+const COLS_STAT = [["ativo", "Ativos", ""], ["congelado", "Congelados", "later"], ["depois", "Depois", "later"], ["finalizado", "Finalizados", "ok"]];
+const colsStatOf = n => { const v = n && n.status; return v === "congelado" || v === "depois" ? v : v === "ativo" || !v ? "ativo" : "finalizado"; };
+function colsStatSel(){
+  try { const raw = JSON.parse(localStorage.getItem(COLS_STAT_KEY) || "[]"); return COLS_STAT.map(s => s[0]).filter(k => raw.indexOf(k) >= 0); }
+  catch (e) { return []; }
+}
+function colsStatSave(list){ try { localStorage.setItem(COLS_STAT_KEY, JSON.stringify(list)); } catch (e) {} }
+// como a aba de estado da TUI: goal no estado abre com todos os projetos; projeto no estado aparece dentro do goal (contexto)
+// mesmo com o goal em outro estado. O item aberto nunca some da coluna: o filtro esconde o resto, não o chão do detalhe.
+function colsVis(c, p){
+  const sel = colsStatSel(), hit = n => sel.indexOf(colsStatOf(n)) >= 0;
+  if (c === 0) {
+    const all = M.goals.map(g => g.id);
+    return !sel.length ? all : all.filter(id => id === p.gid || hit(G[id]) || ((G[id] || {}).projects || []).some(pid => hit(P[pid])));
+  }
+  const g = G[p.gid] || {projects: []};
+  return !sel.length || hit(g) ? g.projects.slice() : g.projects.filter(id => id === p.pid || hit(P[id]));
+}
+function colsOverview(){
+  const sel = colsStatSel(), filtering = sel.length > 0, n = {};
+  COLS_STAT.forEach(s => { n[s[0]] = {g: 0, p: 0}; });
+  M.goals.forEach(g => { n[colsStatOf(g)].g++; });
+  M.projects.forEach(x => { n[colsStatOf(x)].p++; });
+  const card = s => '<button type="button" class="kpi ' + s[2] + (sel.indexOf(s[0]) >= 0 ? " is-on" : filtering ? " is-off" : "") + '" data-cstat="' + s[0] + '" aria-pressed="' +
+    (sel.indexOf(s[0]) >= 0 ? "true" : "false") + '"><span>' + s[1] + "</span><b>" + n[s[0]].g + "</b><small>" + n[s[0]].p + (n[s[0]].p === 1 ? " projeto" : " projetos") + "</small></button>";
+  return '<div class="cols-ov' + (filtering ? " is-filtering" : "") + '"><div class="cols-ov-bar"><span class="muted small">filtrar por estado · goals e projetos</span>' +
+    (filtering ? '<button type="button" class="btn" id="cstatclear">limpar filtros</button>' : "") + '</div><div class="kpis">' + COLS_STAT.map(card).join("") + "</div></div>";
+}
+function colsStatWire(){
+  const apply = next => { colsStatSave(next); COLS.own = true;
+    const p = colsPath(), vis = colsVis(0, {gid: ""});                  // o goal aberto saiu do filtro? vai para o primeiro que ficou
+    if (p.gid && vis.length && vis.indexOf(p.gid) < 0) location.hash = colsHash(vis[0]); else route(); };
+  document.querySelectorAll("#view [data-cstat]").forEach(el => {
+    el.onclick = () => { const k = el.getAttribute("data-cstat"), sel = colsStatSel();
+      apply(sel.indexOf(k) >= 0 ? sel.filter(x => x !== k) : sel.concat(k)); };
+  });
+  const clear = document.querySelector("#cstatclear"); if (clear) clear.onclick = () => apply([]);
+}
 V.cols = (q) => {
   const p = colsPath(), gid = p.gid, g = G[gid] || {projects: []}, pid = p.pid, did = p.did, fkey = p.f;
   const base = colsHash(gid, pid, did);
+  const asked = decodeURIComponent(location.hash.slice(1)).split("?")[0].split("/")[1];
+  if (asked && !G[asked] && !P[asked] && typeof history !== "undefined" && history.replaceState) history.replaceState(null, "", base);   // goal apagado: o endereço acompanha o que aparece
   if (!COLS.own) COLS.col = fkey ? 3 : did ? 2 : pid ? 1 : 0;            // chegou por link: foco na coluna mais funda do caminho
   if (base !== COLS.last) COLS.file = 0;
   COLS.last = base; COLS.own = false;
   const item = (href, on, inner, key, col) => '<a class="cols-it' + (on ? " on" : "") + '" href="' + href + '" data-cols-it="' + esc(key) + '" data-col="' + col + '">' + inner + '<span class="cols-chev">›</span></a>';
   const plus = (kind, parent, title, gate, dis) => '<button type="button" class="cols-plus" data-cols-new="' + kind + '" data-id="' + esc(parent || "") + '"' + (dis ? " disabled" : "") +
     ' title="' + esc(title + (gate ? " (gate)" : "")) + '" aria-label="' + esc(title) + '">+</button>';
-  const col1 = M.goals.map(x => item("#cols/" + x.id, x.id === gid, hDot(x.health, x.health_label) + '<span class="cols-il">' + idc(x.id) + " " + esc(x.title) +
+  const gVis = colsVis(0, p), pVis = colsVis(1, p), filt = colsStatSel().length > 0;
+  const col1 = gVis.map(id => G[id]).map(x => item("#cols/" + x.id, x.id === gid, hDot(x.health, x.health_label) + '<span class="cols-il">' + idc(x.id) + " " + esc(x.title) +
     "<small>" + (x.progress.pct == null ? "sem entregáveis" : x.progress.pct + "% · " + x.projects.length + (x.projects.length === 1 ? " projeto" : " projetos")) + "</small></span>", x.id, 0)).join("") ||
-    '<p class="cols-hint">Nenhum goal ainda</p>';
-  const col2 = g.projects.length ? g.projects.map(id => { const pp = P[id];
+    '<p class="cols-hint">' + (filt ? "Nenhum goal neste estado" : "Nenhum goal ainda") + "</p>";
+  const col2 = pVis.length ? pVis.map(id => { const pp = P[id];
     return item("#cols/" + gid + "/" + id, id === pid, hDot(pp.health.level, pp.health.label) + '<span class="cols-il">' + idc(id) + " " + esc(pp.title) +
       "<small>" + (pp.progress.pct == null ? "sem entregáveis" : pp.progress.pct + "% · " + pp.progress.done + "/" + pp.progress.total + " entregáveis") + "</small></span>", id, 1); }).join("")
+    : gid && g.projects.length ? '<p class="cols-hint">Nenhum projeto neste estado · ' + g.projects.length + (g.projects.length === 1 ? " oculto" : " ocultos") + ' pelo filtro</p>'
     : gid ? '<div class="cols-empty">Sem projetos ainda.' + colsBtn("n", "projeto", gid, {gate: true}) + "</div>" : "";
   const col3 = pid ? '<ul class="cols-dl">' + P[pid].deliverables.map(d => '<li class="cols-dli' + (d.id === did ? " on" : "") + (d.status === "cancelado" ? " is-cancel" : "") + '" data-deliv="' + esc(d.id) + '" data-dstatus="' + esc(d.status) + '">' +
       delivMark(d) + '<a href="#cols/' + gid + "/" + pid + "/" + esc(d.id) + '" class="cols-dla" data-cols-it="' + esc(d.id) + '" data-col="2"><span class="cols-il">' + idc(d.id) + " " + esc(d.title) +
@@ -1363,10 +1408,11 @@ V.cols = (q) => {
   if (!fkey) COLS.list = FL_KEYS.slice();
   const crumbs = [["#cols", "Goals e projetos"]].concat(gid ? [["#cols/" + gid, idc(gid) + " " + esc(g.title || "")]] : [])
     .concat(pid ? [["#cols/" + gid + "/" + pid, idc(pid) + " " + esc(P[pid].title)]] : []).concat(did ? [["", idc(did) + " " + esc(findDeliv(did).title)]] : []);
+  setTimeout(colsStatWire);
   return '<div class="pagehead"><div><h1>Goals e projetos</h1><p class="sub">Escolha da esquerda para a direita. ← → entre colunas · ↑ ↓ dentro da coluna · os comandos agem no item com foco.</p></div></div>' +
-    '<nav class="cols-crumbs" aria-label="caminho">' + crumbs.map((c, i) => i === crumbs.length - 1 ? "<b>" + c[1] + "</b>" : '<a href="' + c[0] + '">' + c[1] + '</a><span class="sep">›</span>').join("") + "</nav>" +
-    '<div class="cols"><section class="cols-col"><div class="cols-in"><h2>Goals <span class="fl-cnt">' + M.goals.length + "</span>" + plus("goal", "", "novo goal", true) + "</h2>" + col1 + "</div></section>" +
-    '<section class="cols-col"><div class="cols-in"><h2>Projetos <span class="fl-cnt">' + g.projects.length + "</span>" + plus("project", gid, "novo projeto em " + gid, true, !gid) + "</h2>" + col2 + "</div></section>" +
+    colsOverview() + '<nav class="cols-crumbs" aria-label="caminho">' + crumbs.map((c, i) => i === crumbs.length - 1 ? "<b>" + c[1] + "</b>" : '<a href="' + c[0] + '">' + c[1] + '</a><span class="sep">›</span>').join("") + "</nav>" +
+    '<div class="cols"><section class="cols-col"><div class="cols-in"><h2>Goals <span class="fl-cnt">' + (filt ? gVis.length + " de " : "") + M.goals.length + "</span>" + plus("goal", "", "novo goal", true) + "</h2>" + col1 + "</div></section>" +
+    '<section class="cols-col"><div class="cols-in"><h2>Projetos <span class="fl-cnt">' + (filt ? pVis.length + " de " : "") + g.projects.length + "</span>" + plus("project", gid, "novo projeto em " + gid, true, !gid) + "</h2>" + col2 + "</div></section>" +
     '<section class="cols-col"><div class="cols-in"><h2>Entregáveis' + (pid ? ' <span class="fl-cnt">' + P[pid].deliverables.length + "</span>" : "") + plus("deliv", pid, pid ? "novo entregável em " + pid : "escolha um projeto", false, !pid) + "</h2>" + col3 + "</div></section>" +
     '<section class="cols-col cols-det">' + det + "</section></div>";
 };
@@ -1926,7 +1972,7 @@ function route(){
 }
 window.BRAIN = {M, A, D, P, G, PE, OPP, PROC, AREA, docUrl, safeUrl, normalizeBrain, go, route, chip, aL, dL, pL, peL, fmtD, fmtDW, donut, bar, esc, renderSafeMd,
   qArg, V, S_COLLAPSED, get S_SORT(){ return S_SORT; }, set S_SORT(v){ S_SORT = v; },
-  cols: {path: colsPath, cur: colsCur, node: colsNode, href: colsHref, hash: colsHash, docs: DOCS, deliv: findDeliv, state: COLS},
+  cols: {path: colsPath, vis: colsVis, cur: colsCur, node: colsNode, href: colsHref, hash: colsHash, docs: DOCS, deliv: findDeliv, state: COLS},
   refresh: function(nm){                       // ponte CLI (./brain serve): novo view model → índices + views (troca atômica)
     let nextM, nA, nD, nP, nG, nPE, nART, nDL, nDD, nPF, nAREA, nOPP, nPROC;
     try {

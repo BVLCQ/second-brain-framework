@@ -625,7 +625,7 @@ function noteForm(){                                   // vínculo: o item abert
   openForm("note.add", {text: "", link: link});
 }
 function planGoal(){ const M = window.BRAIN.M;
-  const n = Math.max(0, ...M.goals.map(g => +(g.id.match(/^GOAL-(\d+)$/) || [0, 0])[1])) + 1;
+  const n = Math.max(0, ...M.goals.map(g => g.id).concat(M.plan_retired).map(x => +(String(x).match(/^GOAL-(\d+)$/) || [0, 0])[1])) + 1;
   openForm("goal.new", {nid: "GOAL-" + n}); }
 function mergeForm(a){ openForm("action.merge", {id: a.id, title: a.title, item: a}); }
 
@@ -2157,9 +2157,9 @@ function colsNew(kind, parent){
   const M = window.BRAIN.M;
   if (kind === "goal") return planGoal();
   if (kind === "project") { const g = M.goals.find(x => x.id === parent); if (!g) return needSel();
-    return openForm("project.new", {nid: "PROJ-" + colsNextN(M.projects.map(p => p.id), /^PROJ-(\d+)$/), goal: g.id, goal_title: g.title}); }
+    return openForm("project.new", {nid: "PROJ-" + colsNextN(M.projects.map(p => p.id).concat(M.plan_retired), /^PROJ-(\d+)$/), goal: g.id, goal_title: g.title}); }
   if (kind === "deliv") { const p = M.projects.find(x => x.id === parent); if (!p) return needSel();
-    return openForm("deliverable.new", {nid: p.id + "." + colsNextN((p.deliverables || []).map(d => d.id), /\.(\d+)$/), project: p.id, project_title: p.title}); }
+    return openForm("deliverable.new", {nid: p.id + "." + colsNextN((p.deliverables || []).map(d => d.id).concat(M.plan_retired.filter(x => x.indexOf(p.id + ".") === 0)), /\.(\d+)$/), project: p.id, project_title: p.title}); }
   if (kind === "action") return newAction({project: String(parent).split(".")[0], deliv: parent});
 }
 function colsRun(k, it){
@@ -2170,8 +2170,11 @@ function colsRun(k, it){
   if (k === "n") {
     colsNew(it.kind === "goal" ? "project" : it.kind === "project" ? "deliv" : it.kind === "deliv" ? "action" : "goal", it.id);
     return true; }
-  if (![" ", "s", "e", "P", "S", "N"].includes(k)) return false;
+  if (![" ", "s", "e", "d", "P", "S", "N"].includes(k)) return false;
   if (!it.kind) { toast("nenhum goal ainda — G cria o primeiro"); return true; }
+  if (k === "d") {
+    if (it.kind === "deliv") { toast("apagar vale para goal e projeto — o entregável se cancela (s › cancelado)"); return true; }
+    openForm("plan.remove", {id: it.id, title: it.node.title}); return true; }
   if (k === "e") { editPlanNode(it.kind === "deliv" ? "deliverable" : it.kind, it.id, it.node); return true; }
   if (k === " " || k === "s") {
     if (it.kind !== "deliv") { toast((k === "s" ? "s muda o estado" : "espaço marca feito") + " de um entregável — escolha um na coluna Entregáveis"); return true; }
@@ -2186,8 +2189,8 @@ function colsRun(k, it){
 }
 function colsItems(c, p){
   const M = window.BRAIN.M, g = M.goals.find(x => x.id === p.gid), pr = M.projects.find(x => x.id === p.pid);
-  if (c === 0) return M.goals.map(x => x.id);
-  if (c === 1) return g ? g.projects.slice() : [];
+  if (c === 0) return colsApi().vis(0, p);                 // o que o filtro de estado deixou na coluna
+  if (c === 1) return g ? colsApi().vis(1, p) : [];
   if (c === 2) return pr ? (pr.deliverables || []).map(d => d.id).concat([""]) : [];   // "" = Do projeto (sem entregável)
   return [];
 }
@@ -2237,6 +2240,7 @@ function colsLegend(add){
   add("n", nl, false, it.kind === "goal" || !it.kind);
   add("G", "novo goal", false, true);
   add("e", "editar", !it.kind, it.kind === "goal" || it.kind === "project");
+  add("d", "apagar", !(it.kind === "goal" || it.kind === "project"), it.kind === "goal" || it.kind === "project");
   add("space", "marcar feito", it.kind !== "deliv"); add("s", "estado", it.kind !== "deliv");
   add("P", "declarar %", !(it.kind === "goal" || it.kind === "project"));
   add("S", "exportar", !it.kind); add("N", "nota", !it.kind);
@@ -2705,7 +2709,7 @@ function helpOverlay(){
     ["Pessoas / fichas", ""], ["e", "editar pessoa"], ["a", "alias"], ["R", "quem é…?"],
     ["Goals e projetos (colunas)", ""], ["← →", "coluna anterior / próxima (→ na coluna de entregáveis entra nos arquivos)"], ["↑ ↓ j k", "item anterior / próximo na coluna"],
     ["n", "filho do item: goal → projeto (gate) · projeto → entregável · entregável → ação"], ["G", "novo goal (gate)"],
-    ["e", "editar (goal/projeto: gate)"], ["space / s", "entregável: marcar feito / mudar estado"], ["P", "declarar % de goal ou projeto"],
+    ["e", "editar (goal/projeto: gate)"], ["d", "apagar goal/projeto sem histórico (gate)"], ["space / s", "entregável: marcar feito / mudar estado"], ["P", "declarar % de goal ou projeto"],
     ["S", "exportar (share)"], ["N", "nota ligada ao item"], ["E", "mudar árvore (gate)"], ["enter / o", "arquivo: pré-visualizar / abrir no app"],
   ];
   ov.innerHTML = '<div class="palette"><div class="pin"><b>Teclas — as mesmas da TUI</b><span class="hint">? fecha</span></div>' +

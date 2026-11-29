@@ -230,6 +230,12 @@ def _forms() -> list[Form]:
               arg="--owner", clear=("--owner", "")),
             _reason("opcional: por que mudar", req=False), APPROVAL),
             sub="Editar projeto é mudança estrutural: confirmar aprova a alteração.", gate=True, edit=True),
+        Form("plan.remove", "Apagar {id}", ("plan", "remove", "{id}"), (
+            _reason("opcional: por que apagar", req=False), APPROVAL),
+            sub="“{title}” sai do goals.md, com o que está dentro. Só dá para apagar o que ainda não tem histórico "
+                "(ações, decisões, arquivos…): com histórico, finalize ou congele (e). Apagar é mudança estrutural: "
+                "confirmar aprova.",
+            gate=True),
         Form("deliverable.edit", "Editar {id}", ("plan", "edit", "{id}"), (
             F("title", "título", req=True, check="no_dot", init="title", arg="--title"),
             due(ph="vazio remove · " + dates.HELP, init="due", clear=("--due", "")),
