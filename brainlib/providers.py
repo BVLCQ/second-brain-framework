@@ -518,6 +518,33 @@ def decision_key_ready(provider: str, env: dict, mem: dict) -> bool:
                 and env.get("HINDSIGHT_API_LLM_API_KEY"))
 
 
+def key_present(slot: str, provider: str, env: dict, mem: dict) -> bool:
+    """A chave que `provider` usaria neste slot já está guardada? (presença, nunca valor) A variável do `.env` é por
+    VARIÁVEL, não por provedor — a do LLM serve a Anthropic, a OpenAI, o Z.ai…; a dos embeddings OpenAI vale também
+    para o Fireworks —, então só conta quando o dono dela é este provedor (o gravado no slot; slot sem provedor
+    gravado não tem dono a contradizer). Na decisão cada provedor de nuvem tem a sua regra (`decision_key_ready`)."""
+    p = (PROVIDERS.get(slot) or {}).get(provider) or {}
+    if not p.get("key_env") or p.get("managed"):
+        return False
+    if slot == "decision":
+        return decision_key_ready(provider, env, mem)
+    if not env.get(p["key_env"]):
+        return False
+    return (mem.get(f"{slot}_provider") or "") in ("", provider)
+
+
+def url_editable(slot: str, provider: str) -> bool:
+    """O endpoint (`--base-url`) do provedor é gravado por `set_slot` e, portanto, mostrado e preservado pela tela? O
+    mesmo critério dos escritores: LLM e embeddings só na wire openai (o custom é openai por definição), reranker em
+    todo provedor ligado. Assinatura, gerenciado e desligado não têm endpoint; o da decisão local tem campo próprio."""
+    p = (PROVIDERS.get(slot) or {}).get(provider) or {}
+    if not p or provider == "off" or p.get("managed") or p.get("family") == "subscription" or slot == "decision":
+        return False
+    if slot == "reranker":
+        return True
+    return p.get("wire", "openai" if slot == "embeddings" else "") == "openai"
+
+
 def _emb_env(p: dict, model: str, base_url: str, dimensions: int, key: str | None) -> dict:
     env: dict[str, str] = {}
     wire = p.get("wire", "openai")
@@ -836,8 +863,12 @@ def set_slot(brain, slot: str, provider: str, *, model: str = "", models: dict |
     if slot == "embeddings":
         unset_env.extend(k for k in cur_env
                          if k.startswith(_EMB) and k.endswith("_DIMENSIONS") and k not in env_updates)
-    if slot == "reranker" and _RER + "MAX_CANDIDATES" not in env_updates and not mem.get("decision_recall"):
-        unset_env.append(_RER + "MAX_CANDIDATES")   # com o recall do decisor ligado, a variável é do recall
+    if slot == "reranker" and mem.get("decision_recall"):
+        # com o recall do decisor ligado, a variável é do recall: o teto dele fica (a escolha do reranker não o
+        # regrava com o padrão do provedor) e o do reranker espera no cofre para voltar quando o recall desligar
+        env_updates.pop(_RER + "MAX_CANDIDATES", None)
+    elif slot == "reranker" and _RER + "MAX_CANDIDATES" not in env_updates:
+        unset_env.append(_RER + "MAX_CANDIDATES")
     _guard_env_updates(env_updates)
     rec_on = False
     if slot == "decision":
@@ -878,12 +909,15 @@ def set_slot(brain, slot: str, provider: str, *, model: str = "", models: dict |
     else:
         if model or p.get("model"):
             cfg_updates[f"{slot}_model"] = model or p.get("model", "")
-        if base_url or (provider not in ("local",) and p.get("base_url")):
-            cfg_updates[f"{slot}_base_url"] = base_url or p.get("base_url", "")
+        # o endpoint do provedor ANTERIOR não fica: sem um dito e sem padrão, o campo volta vazio (a tela relê daqui)
+        cfg_updates[f"{slot}_base_url"] = base_url or (p.get("base_url", "") if provider != "local" else "")
         if slot == "embeddings":                   # 0 = a do modelo (o servidor não manda `dimensions`)
             cfg_updates["embeddings_dimensions"] = int(dimensions or p.get("dimensions", 0) or 0)
         if slot == "reranker":                     # 0 = o padrão do servidor
             cfg_updates["reranker_max_candidates"] = int(candidates or p.get("candidates", 0) or 0)
+            if mem.get("decision_recall"):         # o que o recall devolve ao desligar (a variável está com ele agora)
+                cfg_updates["decision_recall_saved_reranker_cap"] = (
+                    str(cfg_updates["reranker_max_candidates"]) if cfg_updates["reranker_max_candidates"] else "")
     flag = CLOUD_FLAGS.get(slot)
     if flag:
         cfg_updates[flag] = provider not in ("local", "off")
@@ -1119,7 +1153,7 @@ def stack(brain) -> dict:
             })
             entry.update(_llm_effort_view(brain, provider, env))
         elif slot in ("embeddings", "reranker"):
-            entry["base_url"] = mem.get(f"{slot}_base_url", "") if provider == "custom" else ""
+            entry["base_url"] = mem.get(f"{slot}_base_url", "") if url_editable(slot, provider) else ""
             if slot == "embeddings":
                 dims = str(mem.get("embeddings_dimensions") or "0").strip()
                 entry["dimensions"] = int(dims) if dims.isdigit() else 0

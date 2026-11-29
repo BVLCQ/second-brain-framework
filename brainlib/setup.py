@@ -1012,6 +1012,10 @@ def _providers_step(brain, ui, slots: list[str], going_full: bool | None = None)
         if p == "custom" or (slot == "llm" and p in ("zai", "fireworks")):
             base_url = ui.ask("Base URL" if slot == "llm" else f"Base URL ({slot})",
                               pre.get("base_url") or info.get("base_url", ""))
+        elif slot != "decision" and str(pre.get("base_url") or "").strip() and prov.url_editable(slot, p):
+            # endpoint dito no roteiro (tela Memória, `--base-url`) para um provedor que o aceita: embeddings de fio openai
+            # e reranker não perguntam, só recebem — sem isto o Aplicar regravava o padrão do provedor
+            base_url = str(pre["base_url"]).strip()
         elif slot == "decision" and p == "local":
             # vazio = o Brain instala e liga o decisor (`decider.prepare` no set_slot) — a URL de fábrica como padrão
             # pulava a instalação e deixava o slot sem chave; URL dita = um servidor /v1/systemone que já existe

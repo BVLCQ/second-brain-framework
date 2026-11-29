@@ -2477,6 +2477,12 @@ const MEM_DEC_CLOUD = ["hindsight", "openai", "typesafe"];      // decisores de 
 let memLast = null;                 // log da última aplicação: sobrevive ao redesenho que vem depois do job
 const memSlotsFor = (sel, recallOn) => sel === "full" ? (recallOn ? ["llm", "embeddings", "decision"] : ["llm", "embeddings", "reranker", "decision"])
   : sel === "embed" ? ["embeddings", "reranker"] : [];
+// o endpoint que a tela edita: o do `custom`, ou o de um provedor de fio openai/reranker quando difere do padrão do
+// registro — só o que o dono mudou volta ao campo (vazio = o padrão), e é regravado junto com o resto do slot
+const memUrlOf = (c, reg) => {
+  const u = String(c.base_url || "");
+  return u && (c.provider === "custom" || (reg && reg.url_editable)) && u !== String((reg && reg.default_url) || "") ? u : "";
+};
 // o que está gravado num slot, no formato que a tela edita (campo vazio = o recomendado do provedor)
 function memDraft(slot, cur, reg){
   const c = cur || {}, d = {provider: c.provider || "", key: "", model: "", ops: {}, base_url: "", url_on: false, candidates: "", dimensions: "", recall: "off", rcands: "", effort: "", efforts: {}};
@@ -2487,12 +2493,12 @@ function memDraft(slot, cur, reg){
     Object.keys(ops).forEach(op => { if (op !== "default" && pin.includes(op) && ops[op] && ops[op] !== d.model) d.ops[op] = ops[op]; });
     d.effort = ex.default || "";
     Object.keys(ex).forEach(op => { if (op !== "default" && ex[op]) d.efforts[op] = ex[op]; });
-    if (c.provider === "custom") d.base_url = c.base_url || "";
+    d.base_url = memUrlOf(c, reg);
     return d;
   }
   const rec = (reg && reg.model) || "";
   if (c.model && c.model !== "—" && c.model !== rec && c.provider !== "off" && !(slot === "decision" && c.provider === "local")) d.model = c.model;
-  if (c.provider === "custom") d.base_url = c.base_url || "";
+  d.base_url = memUrlOf(c, reg);
   // teto e dimensão: só o que difere do padrão do provedor (vazio = o padrão, como o modelo)
   if (slot === "reranker" && c.provider !== "off" && c.candidates && c.candidates !== ((reg && reg.candidates) || 0)) d.candidates = String(c.candidates);
   if (slot === "embeddings" && c.dimensions && c.dimensions !== ((reg && reg.dimensions) || 0)) d.dimensions = String(c.dimensions);
@@ -2527,7 +2533,7 @@ function memSlotBody(slot, d, c){
     Object.keys(d.efforts || {}).forEach(op => { if (d.efforts[op]) effs[op] = d.efforts[op]; });
     if (Object.keys(effs).length) out.efforts = effs;
   }
-  if (d.provider === "custom" && d.base_url) out.base_url = d.base_url;
+  if (slot !== "decision" && d.base_url) out.base_url = d.base_url;
   if (slot === "decision" && d.provider === "local" && d.url_on && d.base_url) out.base_url = d.base_url;
   if (slot === "reranker" && d.provider !== "off" && d.candidates) out.candidates = parseInt(d.candidates, 10) || 0;
   if (slot === "embeddings" && d.dimensions) out.dimensions = parseInt(d.dimensions, 10) || 0;
@@ -2887,19 +2893,27 @@ SETUP.memoria = box => {
     }
     return h;
   };
+  // o endpoint: obrigatório no Outro; nos provedores de fio openai (e no reranker) é opcional — vazio = o padrão do provedor
+  const urlFld = (slot, p) => {
+    const d = draft[slot];
+    if (d.provider === "custom") return fld("Base URL", inp("m-url-" + slot, d.base_url, "https://…/v1"));
+    if (!p.url_editable) return "";
+    return fld("Base URL (opcional)", inp("m-url-" + slot, d.base_url, p.default_url ? "vazio = " + p.default_url : "vazio = o padrão do provedor"),
+      "Só para um proxy ou gateway compatível.");
+  };
   const editor = slot => {
     if (slot === "decision") return decEditor();
     const d = draft[slot], p = reg(slot, d.provider) || {}, isOff = d.provider === "off";
     let h = provFld(slot);
     if (slot === "llm") {
-      const r1 = keyFld("llm", p) + authFld(p) + (d.provider === "custom" ? fld("Base URL", inp("m-url-llm", d.base_url, "https://…/v1")) : "");
+      const r1 = keyFld("llm", p) + authFld(p) + urlFld("llm", p);
       if (r1) h += '<div class="stgrid">' + r1 + "</div>";
       return h + (d.provider ? opsTable(p) : "");
     }
     const modelPh = d.provider === "custom" ? "obrigatório no Outro" : "vazio = " + (p.model || "recomendado do provedor");
     const r2 = keyFld(slot, p) +
       (!isOff ? fld("Modelo (opcional)", inp("m-model-" + slot, d.model, modelPh), "Troca o modelo recomendado do provedor.") : "") +
-      (!isOff && d.provider === "custom" ? fld("Base URL", inp("m-url-" + slot, d.base_url, "https://…/v1")) : "") +
+      (!isOff ? urlFld(slot, p) : "") +
       (slot === "embeddings" && !isOff ? fld("Dimensões (opcional)", inp("m-dims-embeddings", d.dimensions,
         p.dimensions ? "vazio = " + p.dimensions + " (do provedor)" : "vazio = a do modelo", "number"), "Saída MRL (ex.: 1536) — só se o modelo aceita.") : "") +
       (slot === "reranker" && !isOff ? fld("Teto de candidatos (opcional)", inp("m-cands-reranker", d.candidates,
@@ -2966,7 +2980,7 @@ SETUP.memoria = box => {
         (k === curMode ? ' <span class="chip h-info">atual</span>' : "") + "</b><span>" + dsc + "</span></button>").join("") + "</div>" +
       prereq() + stack + '<div id="m-plan">' + planHTML() + "</div>" +
       (sel === "full" ? '<label class="chk memconsent"><input type="checkbox" id="m-consent"' + (consent ? " checked" : "") + '> Entendo que trechos do vault vão à API dos provedores, com as minhas chaves, e que isso tem custo por uso.</label>' : "") +
-      '<pre class="stlog" id="m-log"' + (memLast ? "" : " hidden") + ">" + esc(memLast ? memLast.log : "") + "</pre>" +
+      '<pre class="stlog" id="m-log"' + (memLast && memLast.log ? "" : " hidden") + ">" + esc(memLast ? memLast.log : "") + "</pre>" +
       '<div class="stactions"><span class="stmsg' + (memLast ? (memLast.ok ? " ok" : " late") : " muted") + '" id="m-msg">' + esc(memLast ? memLast.msg : chgText()) + "</span>" +
       '<button class="btn" type="button" id="m-discard"' + (dirty() ? "" : " hidden") + ">Descartar</button>" +
       '<button class="btn primary" type="button" id="m-apply"' + (sel === "none" && curMode === "none" ? " disabled" : "") + ">Aplicar</button></div>",

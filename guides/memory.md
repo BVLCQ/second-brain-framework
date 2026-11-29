@@ -331,7 +331,12 @@ Regras do desenho:
   o modelo ou a dimensão (`--dimensions`) no mesmo provedor —, e **no `full`
   o rebuild reenvia o vault inteiro ao LLM e paga a extração de novo** (`brain memory cost` mede): a saída da
   troca avisa isso antes de gravar. A troca regrava o slot inteiro: dimensão e teto de candidatos que ela não diz
-  voltam ao padrão do provedor novo (ou do servidor) — o do provedor anterior não fica no `.env`.
+  voltam ao padrão do provedor novo (ou do servidor) — o do provedor anterior não fica no `.env`. Duas regras
+  complementam: com o **recall do decisor ligado** o teto de candidatos do recall é dele — escolher o reranker
+  não o regrava (o do reranker espera e volta quando o recall desliga) —, e o **endpoint** (`--base-url`) de um
+  provedor de fio openai (LLM Fireworks/Z.ai, embeddings) ou do reranker aparece na tela como "Base URL
+  (opcional)", para que editar outro campo do slot não o apague. "Chave salva" vale por provedor: a chave do
+  LLM Anthropic não conta como a da OpenAI, nem a do Fireworks nos embeddings como a da OpenAI.
 - **Embeddings locais no `full`**: o Hindsight checa o LM Studio no boot e o contêiner morre sem ele. Todo caminho
   que sobe ou recria o servidor no `full` + `local` (wizard, `brain setup --only memoria`, job do painel, login do
   provedor de assinatura) roda antes do `up -d` o mesmo pré-voo do `embed`: LM Studio instalado, servidor em
