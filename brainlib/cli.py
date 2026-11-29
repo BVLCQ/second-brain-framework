@@ -7,7 +7,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 from . import __version__, config, dupes, gates, ids, people, planning, providers, schema, util
@@ -530,6 +532,8 @@ def cmd_plan(args, b: Brain) -> None:
         _plan_add(args, b)
     elif args.plcmd == "edit":
         _plan_edit(args, b)
+    elif args.plcmd == "remove":
+        _plan_remove(args, b)
     elif args.plcmd == "log":
         approval, _ = gates.verify_approval(args.approval, what="plan log")
         ev = b.record_one({"type": "plan.changed", "by": "owner", "data": {
@@ -670,6 +674,49 @@ def _plan_edit(args, b: Brain) -> None:
     b.reload()
     _out(args, {"id": args.id, "changes": changes, "event": ev},
          f"✓ {args.id} editado ({what})" + ("" if kind == "deliverable" else " · aprovado, registrado em PLANNING/log.md e no ledger"))
+
+
+def _plan_remove(args, b: Brain) -> None:
+    """Apaga goal/projeto do goals.md (gate: exige --approval; plan.changed + PLANNING/log.md). Só sem histórico: o
+    ledger é append-only e `validate` confere cada evento contra o PLANNING — apagar um nó que eventos citam o
+    quebraria. Com histórico, a saída é `plan edit --status finalizado`. O id apagado fica numa lápide (nunca reusa)."""
+    inst = b.inst
+    if util.is_nightly():
+        raise util.BrainError("plan remove: proibido no noturno — a árvore é do dono, que precisa estar presente", code=4)
+    node = ids.normalize(args.id)
+    path = inst.planning_file
+    before = path.read_text(encoding="utf-8") if path.exists() else ""
+    out, gone, titles = planning.remove_preview(before, node)
+    kind = planning.node_kind(b.plan, node)
+    base = set(b.validate_events(b.read_events(), b.plan))
+    broken = [p for p in b.validate_events(b.read_events(), planning.parse(out)) if p not in base]
+    scope = f"{node} e o que está dentro ({', '.join(x for x in gone if x != node)})" if len(gone) > 1 else node
+    if broken:
+        kinds = Counter(m.group(1) for x in broken if (m := re.match(r"seq \d+ \((\S+)", x)))
+        cited = ", ".join(f"{n} {t}" for t, n in kinds.most_common(4))
+        raise util.BrainError(
+            f"plan remove: {node} tem histórico no ledger ({len(broken)} evento(s) o citam: {cited}) — "
+            f"apagar quebraria o livro-razão, que é append-only. Para tirá-lo de vista sem perder o histórico: "
+            f"`brain plan edit {node} --status finalizado --approval ok` (ou congelado/depois)", code=4)
+    try:
+        approval, _ = gates.verify_approval(args.approval, what=f"plan remove {kind}")
+    except util.BrainError as e:
+        raise util.BrainError(f"{e}. Isto apagaria {scope} do goals.md", code=4) from e
+    what = f"{kind} removido: {titles[0]}" + (f" (com {len(gone) - 1} item(ns) dentro: {', '.join(x for x in gone if x != node)})"
+                                              if len(gone) > 1 else "")
+    reason = args.reason or f"remoção de {node}"
+    util.atomic_write(path, out)
+    try:
+        ev = b.record_one({"type": "plan.changed", "by": "owner", "data": {
+            "diff": f"{node} {what}", "reason": reason, "evidence": args.evidence, "approval": approval}})
+        _append_plan_log(inst, f"{util.today().isoformat()} · {node} {what} · {reason} · evidência: {args.evidence or '—'}"
+                               f" · aprovado: \"{approval}\"")
+    except util.BrainError:
+        util.atomic_write(path, before)          # o ledger recusou: o goals.md volta ao que era
+        raise
+    b.reload()
+    _out(args, {"id": node, "removed": gone, "event": ev},
+         f"✓ {scope} apagado do goals.md · aprovado, registrado em PLANNING/log.md e no ledger (o id não volta)")
 
 
 def _append_plan_log(inst, line: str) -> None:
@@ -1290,16 +1337,19 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--owner", help="projeto: id ou alias da pessoa dona (vazio remove)")
     x.add_argument("--due", help="entregável: AAAA-MM-DD (vazio remove)")
     x.add_argument("--weight", type=int, help="entregável: inteiro a partir de 1")
+    x = pls.add_parser("remove", help="apaga goal/projeto sem histórico no ledger (GATE: exige --approval)")
+    x.add_argument("id", help="GOAL-# · PROJ-# (com o que mora dentro)")
     x = pls.add_parser("add-deliverable", help="cria entregável num projeto (sem gate)")
     x.add_argument("project")
     x.add_argument("title")
     x.add_argument("--due", help="AAAA-MM-DD")
     x.add_argument("--weight", type=int, default=1)
-    for x in [pls.choices["add-goal"], pls.choices["add-project"], pls.choices["edit"]]:
+    for x in [pls.choices["add-goal"], pls.choices["add-project"], pls.choices["edit"], pls.choices["remove"]]:
         x.add_argument("--reason", help="motivo (padrão: derivado)")
         x.add_argument("--evidence")
         x.add_argument("--approval", help="resposta literal do dono (ex.: 'ok')")
-    for x in [pls.choices["add-goal"], pls.choices["add-project"], pls.choices["add-deliverable"], pls.choices["edit"]]:
+    for x in [pls.choices["add-goal"], pls.choices["add-project"], pls.choices["add-deliverable"], pls.choices["edit"],
+              pls.choices["remove"]]:
         x.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_plan)
 

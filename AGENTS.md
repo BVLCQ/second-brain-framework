@@ -280,8 +280,9 @@ vai e volta livremente entre eles. Tipos: `melhoria-de-processo` · `novo-proces
 
 Progresso de projeto/goal = peso dos entregáveis feitos ÷ peso dos não
 cancelados. O dono pode **declarar** um percentual (`brain progress GOAL-1 45`) —
-aparece ao lado, não substitui o cálculo. Mudar a árvore (criar/renomear/fechar
-goal ou projeto) exige aprovação explícita + `brain plan log --diff … --approval "ok"`.
+aparece ao lado, não substitui o cálculo. Mudar a árvore (criar/renomear/fechar/apagar
+goal ou projeto) exige aprovação explícita + `brain plan log --diff … --approval "ok"`. Apagar
+(`brain plan remove`) só vale para nó sem histórico no ledger e deixa o id numa lápide no goals.md (id nunca reusa).
 Estado factual do entregável (checkbox, data) o agente atualiza com evidência
 via `brain plan deliverable` e uma linha em `PLANNING/log.md`.
 

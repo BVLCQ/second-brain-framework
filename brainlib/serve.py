@@ -52,7 +52,7 @@ ALLOWED: dict[str, set[str] | None] = {
     "opportunity": {"status", "score", "update", "add", "promote", "evidence"},
     "doc": {"link", "unlink"},                     # documentos ligados a processo/oportunidade (Portfólio)
     "watch": {"add", "edit", "remove"},            # aba Fontes: o watch.toml é validado antes de gravar
-    "plan": {"deliverable", "log", "add-goal", "add-project", "add-deliverable", "edit"},
+    "plan": {"deliverable", "log", "add-goal", "add-project", "add-deliverable", "edit", "remove"},
     "progress": None,
     "publish": {"request", "approve", "cancel"},
     "share": None,

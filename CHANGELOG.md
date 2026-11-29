@@ -1,3 +1,13 @@
+## 2.64.0 — apagar goal ou projeto, e filtrar Goals e projetos por estado
+
+> Resumo: Em Goals e projetos agora dá para apagar um goal ou projeto criado por engano e filtrar a lista por estado (ativos, congelados, depois, finalizados), como nos cartões das Tarefas.
+
+- **Apagar goal/projeto (`brain plan remove`).** Gate como o resto da árvore (`--approval "ok"`; o formulário do painel e da TUI aprova ao confirmar). Sai do `goals.md` com o que está dentro, vira `plan.changed` no ledger e uma linha no `PLANNING/log.md`. Só vale para o que **ainda não tem histórico**: o ledger é append-only e `validate` confere cada evento contra o PLANNING, então um goal que ações, decisões, arquivos ou entregáveis já citam é recusado, com a saída certa na mensagem (`plan edit … --status finalizado`, ou congelado/depois). O CLI mede isso rodando a própria auditoria contra o goals.md sem o nó. Entregável não se apaga (cancela-se), e o noturno não apaga.
+- **O id não volta.** O que sai ganha uma lápide de uma linha antes do primeiro goal (`<!-- removidos (ids não se reusam): GOAL-8 · PROJ-9 -->`); o próximo `GOAL-#`/`PROJ-#`/`PROJ-#.#` pula esses números, no CLI, na TUI e na prévia do painel (`plan_retired` no modelo, com default para instâncias antigas).
+- **Painel: filtro por estado.** Quatro cartões acima das colunas (Ativos · Congelados · Depois · Finalizados, com goals e projetos de cada um), no mesmo desenho da visão geral das Tarefas: clique soma o recorte, de novo tira, "limpar filtros" volta ao normal; a escolha fica guardada no navegador. Segue a aba de estado da TUI: goal no estado abre com todos os projetos; projeto no estado aparece dentro do goal, como contexto. O item aberto nunca some da coluna e as setas respeitam o filtro.
+- **Apagar no painel e na TUI.** Tecla `d` (e botão **apagar**, com selo de gate) em goal e projeto; o formulário `plan.remove` é o mesmo nas duas pontas. A ponte aceita `plan remove`.
+- Testes em `tests/test_plan_remove.py`; guia de comandos e tour do painel atualizados.
+
 ## 2.63.5 — o decisor local sobe no launchd
 
 > Resumo: No Mac, ligar a memória com o decisor local falhava no teste de fumaça porque o launchd recusava o arquivo do serviço; agora o decisor sobe e, se o launchd recusar, a mensagem diz por quê.

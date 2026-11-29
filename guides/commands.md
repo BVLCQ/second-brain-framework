@@ -775,6 +775,23 @@ brain plan edit PROJ-1.3 --due 2026-12-15 --weight 2
 ```
 No TUI, no painel 3, `e` abre o formulário do item selecionado (goal e projeto são gate: confirmar aprova a mudança).
 
+### `brain plan remove ID`
+Apaga um **goal** (com os projetos e entregáveis dele) ou um **projeto** (com os entregáveis) de `PLANNING/goals.md`. É mudança estrutural:
+exige `--approval "ok"` e grava `plan.changed` no ledger e uma linha em `PLANNING/log.md` (`--reason` e `--evidence` opcionais).
+
+Só apaga o que **não tem histórico**. O ledger é append-only e `brain validate` confere cada evento contra o goals.md; por isso o CLI
+refaz essa auditoria contra o arquivo sem o nó e recusa (código `4`, arquivo intacto) se algum evento — ação, decisão, artefato,
+entregável marcado, progresso declarado — o cita. A mensagem traz a saída: `brain plan edit ID --status finalizado` (ou `congelado`,
+`depois`) tira o goal de vista sem perder nada, e o filtro por estado do painel e da TUI esconde o que está finalizado.
+
+O id apagado fica numa lápide de uma linha antes do primeiro goal (`<!-- removidos (ids não se reusam): GOAL-8 · PROJ-9 -->`) e nunca
+volta: o próximo goal, projeto ou entregável pula esses números. Entregável não se apaga (cancele: `plan deliverable … --status cancelado`).
+Código `3` para nó inexistente ou entregável; `4` sem `--approval`, com histórico ou com `BRAIN_NIGHTLY=1`.
+```bash
+brain plan remove GOAL-8 --approval "ok" --reason "criado por engano"
+```
+No TUI (painel 3) e no painel HTML (Goals e projetos), `d` abre o formulário no item selecionado; confirmar aprova.
+
 ### `brain progress NÓ PCT`
 Seu percentual "de feeling" para um goal/projeto. Aparece **ao lado** do calculado, nunca o substitui.
 ```bash
