@@ -448,6 +448,10 @@ def _release_sync_lock(lock: Path) -> None:
     if fd is None:
         return
     try:
+        os.ftruncate(fd, 0)   # pid vivo no arquivo faria a próxima rodada deste processo recusar
+    except OSError:
+        pass
+    try:
         fcntl.flock(fd, fcntl.LOCK_UN)
     except OSError:
         pass
