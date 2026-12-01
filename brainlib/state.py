@@ -799,9 +799,27 @@ def _score(o: Opportunity, data: dict, ev: dict) -> None:
     o.ice_reason = data.get("reason", "") if o.ice_suggested else ""
 
 
+def _event_id_ok(ev: dict) -> bool:
+    """Id prefixado tem de ser ids.ANY_ID. Aspas e tags não entram no modelo."""
+    eid = ev.get("id")
+    if eid is None:
+        return True
+    if not isinstance(eid, str):
+        return False
+    bad = "<>" + "'" + "`" + '"'
+    if any(ch in eid for ch in bad):
+        return False
+    head = eid.split("-", 1)[0]
+    if head in ids.LONG_PREFIXES or head in ("GOAL", "PROJ"):
+        return ids.is_id(ids.normalize(eid))
+    return True
+
+
 def build(events: list[dict]) -> State:
     st = State()
     for ev in events:
+        if isinstance(ev, dict) and not _event_id_ok(ev):
+            continue
         try:
             apply(st, ev)
         except (KeyError, TypeError) as e:

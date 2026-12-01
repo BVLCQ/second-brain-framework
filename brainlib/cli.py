@@ -884,7 +884,10 @@ def cmd_open(args, b: Brain) -> None:
 
 
 def cmd_files(args, b: Brain) -> None:
-    from . import opener
+    from . import gates, opener
+    # --ide escolhe o programa que recebe o arquivo do vault: só o dono presente.
+    if args.ide is not None:
+        gates.require_owner_present("escolher o programa que abre arquivos")
     changed = opener.set_prefs(b.inst, args.mode, args.ide)
     print("✓ abertura gravada: " + ", ".join(changed) if changed else "abertura já estava assim")
 
