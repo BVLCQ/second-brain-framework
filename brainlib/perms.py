@@ -53,7 +53,8 @@ DENY = [
     "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gh/hosts.yml)",
     "Read(~/.netrc)", "Read(~/.gnupg/**)",
     *_bash_secret_denies(),
-    "Bash(*head *)", "Bash(*less *)", "Bash(*python*)",   # leitor que não é cat, mesmo sem o caminho no padrão
+    "Bash(*head *)", "Bash(*less *)", "Bash(*python*)",
+    "Bash(rg --pre*)", "Bash(rg *--pre*)", "Bash(rg --pre-glob*)",
     "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)", "Bash(git push * -f*)",
     "Bash(*--no-verify*)",                   # porta 5: nunca force, nunca --no-verify
 ]

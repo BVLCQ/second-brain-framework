@@ -71,8 +71,7 @@ class HeadlessIsolationTests(unittest.TestCase):
             argv = runner.preset_argv("claude", cfg, "/update", night=True)
             cmd = runner.agent_command(cfg)
         for built in (argv, cmd):
-            self.assertIn("--setting-sources", built)
-            self.assertEqual(built[built.index("--setting-sources") + 1], "user")
+            self.assertNotIn("--setting-sources", built)
             self.assertNotIn("acceptEdits", built)
             self.assertIn("dontAsk", built)
             allowed = built[built.index("--allowedTools") + 1:]
@@ -97,7 +96,7 @@ class HeadlessIsolationTests(unittest.TestCase):
             self.assertEqual(out, "claude ok")
             cmd = seen[0]
             self.assertIn("--settings", cmd)
-            self.assertIn("--setting-sources", cmd)
+            self.assertNotIn("--setting-sources", cmd)
             self.assertNotIn("acceptEdits", cmd)
             path = Path(cmd[cmd.index("--settings") + 1])
             self.assertTrue(path.is_file())

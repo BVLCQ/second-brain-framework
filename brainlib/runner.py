@@ -70,7 +70,6 @@ NIGHTLY_SAFE_PRESETS: frozenset[str] = frozenset({"claude"})
 PRESETS: dict[str, list[str]] = {
     "cursor": ["cursor-agent", "-p", "--force", "--output-format", "text", "{prompt}"],
     "claude": ["claude", "-p", "{prompt}", "--permission-mode", "dontAsk",
-               "--setting-sources", "user",
                "--allowedTools", *HEADLESS_TOOLS],
     "codex": ["codex", "exec", "--full-auto", "{prompt}"],
     "agy": ["agy", "-p", "{prompt}", "--dangerously-skip-permissions"],
@@ -204,8 +203,7 @@ def preset_argv(name: str, cfg: dict, prompt: str, *, night: bool = True, allow_
         disallowed = list(disallowed_tools(cfg))
         if night:
             disallowed += [t for t in HEADLESS_DENY_TOOLS if t not in disallowed]
-            if "--setting-sources" not in argv and "--allowedTools" in argv:
-                argv = _insert_before_tool_flags(argv, ["--setting-sources", "user"])
+            # Não carrega a fonte `user`: o allow de lá (Bash solto) se soma ao do arquivo restrito.
         if disallowed:       # antes do --allowedTools (variádico)
             argv = _insert_before_tool_flags(argv, ["--disallowedTools", *disallowed])
         argv += filtered_mcp_allow(cfg, include_tui=False)
