@@ -13,6 +13,7 @@ function normalizeBrain(m){
   m.owner = Object.assign({id: "eu", name: "Dono"}, m.owner);
   m.today = m.today || "";
   m.agenda = m.agenda || [];
+  m.activity = m.activity || [];
   if (!Array.isArray(m.agenda)) m.agenda = [];
   m.wins = m.wins || {};
   m.wins = Object.assign({weeks: [], last_30d: 0, closed_30d: 0}, m.wins);
@@ -305,7 +306,7 @@ function renderFreshBanner(f, sum){
     '<div class="fresh-banner-text"><strong>⚠ ' + esc(sum.banner) + "</strong>" +
     (detail ? '<span class="muted small">' + esc(detail) + "</span>" : "") + "</div>" +
     '<div class="fresh-banner-actions">' +
-    '<button type="button" class="btn primary" data-brain-update="1"><span class="only-live">Atualizar agora</span><span class="only-portrait">Copiar comando</span></button>' +
+    '<button type="button" class="btn primary" data-brain-update="1"><span class="only-live">Atualizar agora</span><span class="only-portrait">Abrir o Brain</span></button>' +
     '<button type="button" class="btn" id="fresh-health-btn">Ver saúde</button>' +
     '<button type="button" class="btn ghost" id="fresh-dismiss-btn" aria-label="Dispensar por hoje">Dispensar hoje</button>' +
     "</div></section>";
@@ -326,9 +327,13 @@ const BD_PROP_KIND = {"atualizar-acao":"atualizar ação","fechar-acao":"fechar 
 const BD_SIT_LEVEL = {late:"em-risco", block:"travado", soon:"atencao", done:"concluido", ask:"info", prop:"atencao"};   // tom → classe de chip que o painel já tem
 function bdClamp(s, n){ s = String(s || ""); return s.length > n ? s.slice(0, n - 1).replace(/\s+$/, "") + "…" : s; }
 // O que o painel sabe sobre a entidade citada: rota, título e situação — tudo lido do modelo.
+const BD_ENT_WHOLE = new RegExp("^(?:" + BD_ENT_SRC + ")$", "i");
 function bdEnt(id){
-  if (!BD_ENT.test(id)) return null;
-  var up = id.toUpperCase(), k = /^[A-Z]+/.exec(up)[0], sub = /\.\d+$/.test(up);   // sub: entregável (PROJ-#.#)
+  var raw = String(id == null ? "" : id).trim();
+  if (!BD_ENT_WHOLE.test(raw)) return null;
+  var up = raw.toUpperCase(), km = /^[A-Z]+/.exec(up);
+  if (!km) return null;
+  var k = km[0], sub = /\.\d+$/.test(up);   // sub: entregável (PROJ-#.#)
   var e = {id: up, kind: k, href: "", title: "", sit: "", tone: "", tip: ""}, a, p, g, x, s;
   if (k === "TASK" && (a = A[up])) {
     e.href = "#action/" + up; e.title = a.title; s = [];
@@ -409,7 +414,7 @@ function bdPersonLink(text, noLink){
 }
 function bdCode(c, plain){                                                  // `código`: literal, escapado
   var t = c.trim();
-  if (BD_ENT.test(t)) return bdEntChip(t, plain);                           // id entre crases continua sendo link para a ficha
+  if (BD_ENT_WHOLE.test(t)) return bdEntChip(t, plain);                     // só o id inteiro vira ficha; o resto fica código
   return '<code class="bd-code">' + esc(c) + "</code>";
 }
 function bdUrl(u, noLink){
@@ -492,7 +497,7 @@ function bdGroup(text, canUniform){                                // assunto do
   BD_UNIFORM = !!canUniform && BD_MANY && ents.every(x => x.sit && x.sit === ents[0].sit);
 }
 function bdItem(text){ bdGroup(text, true); return '<li class="bd-li">' + bdInline(text); }   // quem fecha o item é quem abre o próximo (liOpen)
-function briefHtml(txt){
+function briefHtmlUnsafe(txt){
   var lines = String(txt || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/\r\n?/g, "\n").split("\n"), h = "", stack = [], para = [], quote = [], liOpen = false, head = "", m, i, line;
   function flushHead(){ if (head) { h += head; head = ""; } }                       // rótulo de seção só entra com conteúdo: seção vazia não aparece
   function flushPara(){ if (para.length) { flushHead(); h += "<p>" + para.map(t => (bdGroup(t, false), bdInline(t))).join("<br>") + "</p>"; para = []; } }
@@ -530,6 +535,10 @@ function briefHtml(txt){
   }
   closeAll(); flushPara(); flushQuote();
   return h;
+}
+function briefHtml(txt){
+  try { return briefHtmlUnsafe(txt); }
+  catch (e) { return "<p>" + esc(String(txt || "")) + "</p>"; }
 }
 // Avisos do doctor: vêm de M.health, nunca do texto do brief — atalho no cabeçalho, sem ocupar linha
 function bdBad(){
@@ -575,7 +584,7 @@ function bdBindMore(){
   });
 }
 function bdTitle(txt){ return String(txt || "").replace(/^#[ \t]+\S[^\n]*\n*/, "").trim(); }   // "# título" solto na primeira linha não aparece: o cartão já tem título (vale até se for só ele)
-function renderDailyBrief(br){
+function renderDailyBriefUnsafe(br){
   br = br || {};
   var txt = String(br.text || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
   txt = bdTitle(txt);
@@ -600,6 +609,13 @@ function renderDailyBrief(br){
   return '<section class="card brief-card' + (isToday && !br.empty && txt ? "" : " is-quiet") + '" id="daily-brief">' +
     '<header class="brief-head"><h2>Seu dia</h2><span class="brief-when">' + bdHealthLink() + bdWhen(br) + "</span></header>" + body + "</section>";
 }
+function renderDailyBrief(br){
+  try { return renderDailyBriefUnsafe(br); }
+  catch (e) {
+    return '<section class="card brief-card is-quiet" id="daily-brief"><header class="brief-head"><h2>Seu dia</h2></header><p class="brief-quiet">' +
+      esc(String((br && br.text) || "")) + "</p></section>";
+  }
+}
 function syncFreshBadge(){
   const b = document.getElementById("freshbadge");
   if (!b) return;
@@ -613,30 +629,104 @@ function syncFreshBadge(){
 }
 
 // ── views ───────────────────────────────────────────────────────────────
+function homeNeeds(){
+  const c = M.counts || {};
+  const pl = (n, s, p) => n === 1 ? s : p;
+  const PROP_IF = {
+    "atualizar-acao": "Se aceitar, a ação é atualizada.",
+    "fechar-acao": "Se aceitar, a ação é fechada.",
+    "descartar-acao": "Se aceitar, a ação sai da lista.",
+    "unificar-acao": "Se aceitar, as ações duplicadas viram uma.",
+    "add-project": "Se aceitar, entra um projeto no plano.",
+    "add-goal": "Se aceitar, entra um goal no plano.",
+    "add-deliverable": "Se aceitar, entra um entregável no plano.",
+  };
+  const items = [];
+  (M.questions || []).filter(q => q.status === "aberta").forEach(q => items.push({
+    tone: "info", kind: "pergunta", title: q.text || q.id,
+    why: "O agente espera a sua resposta para seguir.",
+    evidence: (q.context || []).length ? "Ligado a " + q.context.join(", ") : "",
+    ifYes: "A resposta volta para o agente.",
+    text: "",
+    acts: '<a class="feed-act" href="#ask" data-need="ask" data-id="' + esc(q.id) + '">responder</a>',
+  }));
+  (M.proposals || []).forEach(p => items.push({
+    tone: "atencao", kind: "proposta", title: p.summary || p.id,
+    why: "Há uma proposta esperando a sua decisão.",
+    evidence: p.target ? "Alvo " + p.target : "",
+    ifYes: PROP_IF[p.kind] || "Se aceitar, a proposta é aplicada.",
+    text: "",
+    acts: '<a class="feed-act" href="#ask">decidir</a>' +
+      '<button type="button" class="btn tiny primary" data-need="prop-yes" data-id="' + esc(p.id) + '">aceitar</button>' +
+      '<button type="button" class="btn tiny" data-need="prop-no" data-id="' + esc(p.id) + '">rejeitar</button>',
+  }));
+  if (M.focus && M.focus.status === "proposto") items.push({
+    tone: "info", kind: "foco", title: "Plano de foco " + (M.focus.id || ""),
+    why: "Está esperando o seu ok.",
+    evidence: (M.focus.blocks || []).length + " blocos",
+    ifYes: "O plano fica aprovado para ir à agenda.",
+    text: "",
+    acts: '<a class="feed-act" href="#focus">ver</a>' +
+      '<button type="button" class="btn tiny primary" data-need="focus">aprovar</button>',
+  });
+  (M.outbox || []).filter(m => m.status === "rascunho").forEach(m => items.push({
+    tone: "info", kind: "rascunho", title: "Mensagem para " + (m.to_name || m.to || "alguém"),
+    why: "O texto ainda não foi enviado.",
+    evidence: "",
+    ifYes: "Se aprovar, a mensagem fica pronta para envio.",
+    text: m.text || "",
+    acts: '<a class="feed-act" href="#outbox">revisar</a>' +
+      '<button type="button" class="btn tiny primary" data-need="msg" data-id="' + esc(m.id) + '">aprovar</button>',
+  }));
+  if (c.mine_no_due) items.push({
+    tone: "atencao", kind: "prazo",
+    title: c.mine_no_due + " " + pl(c.mine_no_due, "ação sua sem prazo", "ações suas sem prazo"),
+    why: "O foco não consegue encaixar o que não tem data.",
+    evidence: "", ifYes: "", text: "",
+    acts: '<a class="btn tiny" href="#todo">ver nas tarefas</a>',
+  });
+  if (c.mine_no_effort) items.push({
+    tone: "atencao", kind: "esforço",
+    title: c.mine_no_effort + " " + pl(c.mine_no_effort, "ação sua sem estimativa", "ações suas sem estimativa"),
+    why: "Sem uma estimativa, o dia fica difícil de montar.",
+    evidence: "", ifYes: "", text: "",
+    acts: '<a class="btn tiny" href="#todo">ver nas tarefas</a>',
+  });
+  if (!items.length) return "";
+  const shown = items.slice(0, 5), rest = items.length - shown.length;
+  const tail = items.slice(5);
+  const moreHref = tail.some(it => it.kind === "pergunta" || it.kind === "proposta") ? "#ask"
+    : tail.some(it => it.kind === "rascunho") ? "#outbox" : "#todo";
+  const lis = shown.map((it, i) => {
+    const full = i === 0, open = full || it.kind === "rascunho";
+    return '<li class="need' + (full ? " is-full" : "") + '"' + (full ? ' data-need-full="1"' : "") + ">" +
+      chip(it.tone, it.kind) +
+      '<div class="need-body"><b class="need-title">' + esc(it.title) + "</b>" +
+      '<p class="need-why">' + esc(it.why) + "</p>" +
+      (open && it.evidence ? '<p class="need-ev">' + esc(it.evidence) + "</p>" : "") +
+      (open && it.ifYes ? '<p class="need-if">' + esc(it.ifYes) + "</p>" : "") +
+      (open && it.text ? '<p class="need-text">' + esc(it.text) + "</p>" : "") +
+      '<div class="need-acts">' + it.acts + "</div></div></li>";
+  }).join("");
+  const more = rest ? '<p class="more"><a href="' + moreHref + '">mais ' + rest + " na revisão</a></p>" : "";
+  return panel("Precisa de você", '<ul class="feed need-list">' + lis + "</ul>" + more, " data-priority");
+}
 const V = Object.create(null);
 V.home = () => {
   const c = M.counts;
   const freshSum = freshnessSummary(M.freshness);
   let h = '<div class="pagehead"><div><h1>☀ ' + fmtDW(M.today) + "</h1>" +
-    '<p class="sub">' + esc(M.owner.name) + " · " + c.mine_open + " ações abertas" + (c.mine_overdue ? ' · <b class="late">' + c.mine_overdue + " atrasadas</b>" : "") + "</p></div></div>";
+    '<p class="sub">' + esc(M.owner.name) + "</p></div></div>";
   if (freshSum.anyStale && !isFreshDismissed(M.today)) h += renderFreshBanner(M.freshness, freshSum);
+  h += '<div class="cockpit"><div class="cockpit-main">';
   h += renderDailyBrief(M.daily_brief);
+  h += homeNeeds();
+  h += '</div><div class="cockpit-side">';
   h += '<div class="kpis">' + [
-    ["Minhas abertas", c.mine_open, ""], ["Atrasadas", c.mine_overdue, c.mine_overdue ? "risk" : "ok"],
-    ["Vencem em 7 dias", c.mine_due_7d, ""], ["Bloqueadas", c.mine_blocked, c.mine_blocked ? "risk" : ""],
-    ["Aguardando outros", c.waiting_open, ""], ["Conquistas 30d", c.wins_30d, "ok"], ["Decisões 30d", c.decisions_30d, ""]]
+    ["Minhas abertas", c.mine_open, ""],
+    ["Atrasadas", c.mine_overdue, c.mine_overdue ? "risk" : "ok"],
+    ["Me devem", c.waiting_open, ""]]
     .map(k => '<div class="kpi ' + k[2] + '"><span>' + k[0] + "</span><b>" + k[1] + "</b></div>").join("") + "</div>";
-  const needs = [];
-  (M.questions || []).filter(q => q.status === "aberta").forEach(q => needs.push('<li class="info">' + chip("info", q.id) + " " + esc(q.text.slice(0, 100)) + '… — <a class="feed-act" href="#ask">responder</a></li>'));
-  M.proposals.forEach(p => needs.push('<li class="warn">' + chip("atencao", "proposta " + p.id) + " " + esc(p.summary) + (p.target ? " · alvo " + (A[p.target] ? aL(p.target) : esc(p.target)) : "") + ' — <a class="feed-act" href="#ask">decidir</a></li>'));
-  if (M.focus && M.focus.status === "proposto") needs.push('<li class="info">' + chip("info", "foco " + M.focus.id) + " plano com " + M.focus.blocks.length + ' blocos aguardando seu "ok" — <a class="feed-act" href="#focus">ver</a></li>');
-  M.outbox.filter(m => m.status === "rascunho").forEach(m => needs.push('<li class="info">' + chip("info", "rascunho " + m.id) + " para " + esc(m.to_name) + ': "' + esc(m.text.slice(0, 90)) + '" — <a class="feed-act" href="#outbox">revisar</a></li>'));
-  const pl = (n, s, p) => n === 1 ? s : p;
-  if (c.mine_no_due) needs.push('<li class="warn">' + chip("atencao", "prazo") + " " + c.mine_no_due + " " + pl(c.mine_no_due, "ação sua sem prazo", "ações suas sem prazo") + " — o foco não consegue agendá-las</li>");
-  if (c.mine_no_effort) needs.push('<li class="warn">' + chip("atencao", "esforço") + " " + c.mine_no_effort + " " + pl(c.mine_no_effort, "ação sua sem estimativa", "ações suas sem estimativa") + " de esforço</li>");
-  if (needs.length) h += panel("Precisa de você", '<ul class="feed">' + needs.join("") + "</ul>", ' data-priority');
-  h += homeGoals();
-  h += '<div class="grid g2" style="margin-top:14px">';
   const days = {};
   M.agenda.forEach(it => (days[it.date] = days[it.date] || []).push(it));
   const fKey = x => { const s = x.start || x.title || ""; const i = s.indexOf("T"); return i > 0 ? s.slice(i + 1) : s; };
@@ -655,13 +745,8 @@ V.home = () => {
     .sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 7);
   h += panel("Conquistas recentes", (wins.length ? '<ul class="feed">' + wins.map(w => '<li><span class="muted">' + fmtD(w.date) + "</span> · " + w.html + "</li>").join("") + "</ul>" :
     empty("Nenhuma entrega registrada ainda — declare no /week ou com /done.")) + '<p class="more"><a href="#wins">todas as conquistas →</a></p>');
-  h += panel("Decisões recentes", (M.decisions.length ? '<ul class="feed">' + M.decisions.slice(0, 7).map(d => '<li><span class="muted">' + fmtD(d.date) + "</span> · " + dL(d.id) + " " + esc(d.title) +
-    ' <span class="muted">— ' + d.decided_by_names.map(esc).join(", ") + "</span>" + (d.project ? " · " + pL(d.project) : "") + "</li>").join("") + "</ul>" : empty("Nenhuma decisão registrada.")));
-  const waiting = M.actions.filter(a => a.open && a.list === "waiting"), by = {};
-  waiting.forEach(a => (by[a.owner] = by[a.owner] || []).push(a));
-  h += panel("Aguardando de outros", (waiting.length ? '<ul class="feed">' + Object.entries(by).sort((x, y) => y[1].length - x[1].length).map(([o, l]) => "<li><b>" + peL(o) + "</b> · " +
-    l.map(a => aL(a.id) + " " + esc(a.title) + ' <span class="muted">(' + a.aging_days + "d)</span>").join("; ") + "</li>").join("") + "</ul>" : empty("Ninguém te devendo nada registrado.")));
-  h += "</div>";
+  h += "</div></div>";
+  h += '<div class="cockpit-goals">' + homeGoals() + "</div>";
   // brief de hoje já tem o cartão "Seu dia"; aqui só aparece o de outro dia (o cartão, nesse caso, mostra o estado quieto)
   (M.notes || []).filter(n => n.name !== "brief" || !((M.daily_brief || {}).is_today)).forEach(n => { h += '<details class="panel note"><summary><b>Nota do agente · ' + esc(n.name) + '</b> <span class="muted">(FRESH/notes/' + esc(n.name) + ".md)</span></summary><div class=\"msg\"><div class=\"brief-body\">" + briefHtml(n.name === "brief" ? bdTitle(n.text) : n.text || "") + "</div></div></details>"; });
   setTimeout(() => {
@@ -754,7 +839,7 @@ V.todo = (q) => {
   const sortA = l => l.sort((x, y) => sortK === "id" ? x.id.localeCompare(y.id)
     : ((x.due || "9999").localeCompare(y.due || "9999") || (x.priority === "alta" ? -1 : 0)));
   const VIEWS = [["todas", "todas"], ["semana", "esta semana"], ["adiante", "mais adiante"]];
-  let h = '<div class="pagehead"><div><h1>Tarefas</h1><p class="sub">Suas ações em quadro. Feche pelo chat (/done), marcando em FRESH/todo.md — ou pelo painel, se a ponte CLI estiver ligada. Arraste para Depois o que você adiou de propósito: lá não conta como atrasada.</p></div></div>' +
+  let h = '<div class="pagehead"><div><h1>Tarefas</h1><p class="sub">Suas ações em quadro. Feche pelo chat ou pelo cartão. Arraste para Depois o que você adiou de propósito: lá não conta como atrasada.</p></div></div>' +
     todoOverview(all, (M.actions || []).filter(a => a.open && a.list === "waiting" && (!proj || a.project === proj)).length, selected) +
     '<div class="filters">' + dd("fp", M.projects.map(p => [p.id, p.id + " " + p.title]), proj, "todos os projetos") +
     dd("fv", VIEWS, view, "todas as vistas") + dd("fo", [["prazo", "por prazo"], ["id", "por id"]], sortK, "por prazo") +
@@ -1017,9 +1102,106 @@ V.feedback = (q) => {
     panel("Pendente de publicar · " + pend.length, pend.map(row).join("") || empty("nada pendente — n para sugerir ou reportar"), ' style="margin-top:14px"') +
     (all ? panel(doneTitle, done.map(row).join("") || empty("—"), ' style="margin-top:14px"') : "");
 };
-V.health = () => '<div class="pagehead"><div><h1>Saúde</h1><p class="sub">Checagens do brain doctor.</p></div></div>' +
-  panel("", '<ul class="feed health">' + (M.health || []).map((c, i) => '<li class="' + ((c.level === "ok" || c.level === "warn" || c.level === "error") ? c.level : "warn") + '" data-sel="health:' + i + '"><span class="hicon">' + ({ok: "✓", warn: "⚠", error: "✗"}[((c.level === "ok" || c.level === "warn" || c.level === "error") ? c.level : "warn")]) + "</span> <b>" + esc(c.title) + "</b> — " + esc(c.detail) + (c.fix ? ' <span class="muted small">· f ' + esc(c.fix.label) + "</span>" : "") + "</li>").join("") + "</ul>");
-V["cfg/saude"] = V.health;                      // face Configurações: a mesma régua do doctor
+function healthCause(c){
+  if (c && c.cause) {
+    const given = String(c.cause);
+    if (!/\bbrain\s/.test(given) && !/docker\s/.test(given) && given.indexOf("--") < 0) return given;
+  }
+  const t = c.title || "", d = String(c.detail || "");
+  if (c.level === "ok") {
+    let s = d.replace(/`[^`]*`/g, "").replace(/\b(?:\.\/)?brain\b[^.;]*/gi, "").replace(/\bdocker\b\s+\S+/gi, "").replace(/--\S+/g, "");
+    s = s.replace(/\s{2,}/g, " ").replace(/\s*[—-]\s*$/, "").trim();
+    return s || "Em ordem.";
+  }
+  if (t === "views") return /ausente|nunca renderizado|corrompido/.test(d) ? "As telas ainda não foram atualizadas." : "As telas estão desatualizadas.";
+  if (t === "índice") return /ausente/.test(d) ? "A busca interna ainda não foi montada." : "A busca interna está desatualizada.";
+  if (t === "noturno") {
+    if (/nunca rodou|não tem noturno/.test(d)) return "A rotina diária ainda não está agendada.";
+    if (/agendado/.test(d) && /não aconteceu|ainda não/.test(d)) return "A rotina diária está agendada e ainda não rodou.";
+    return "A rotina diária não concluiu direito na última vez.";
+  }
+  if (t === "inbox") return /vazia/.test(d) ? "A inbox está em dia." : "Há itens esperando para serem lidos.";
+  if (t === "memória" || t.indexOf("memória") === 0) {
+    if (/fora do ar|inacess|reinici/.test(d)) return "A memória não está respondendo.";
+    if (/chave/.test(d)) return "Falta a chave da memória.";
+    if (/login/.test(d)) return "O login da memória não foi conferido.";
+    if (/docker/i.test(d)) return "O serviço de memória não está no ar.";
+    return "A memória precisa de atenção.";
+  }
+  if (t.indexOf("fonte ") === 0) return "A fonte " + t.slice(6) + " falhou ao puxar.";
+  if (t === "ações sem prazo") return "Há ações suas sem data, e o foco não consegue encaixá-las.";
+  if (t === "perguntas") return "Há perguntas esperando a sua resposta.";
+  if (t === "propostas") return "Há propostas esperando a sua decisão.";
+  if (t === "mensagens") return "Há mensagens esperando você.";
+  if (t === "foco") return "Há um plano de foco esperando o seu ok.";
+  if (t === "feedback") return "Há sugestões esperando você.";
+  if (t === "PLANNING") return /nenhum goal/.test(d) ? "Ainda não há um goal no plano." : "O plano precisa de um olhar.";
+  if (t === "ledger") return "O caderno de eventos tem um problema.";
+  if (t === "calendário") return "A agenda ainda não está conectada.";
+  if (t === "runner") return "O agente não está pronto para responder.";
+  if (t === "config") return "A configuração ainda não foi criada.";
+  if (t === "vault") return "Falta uma pasta do caderno.";
+  if (t === "dono") return "Você ainda não está registrado como pessoa.";
+  if (t === "watch") return "Uma fonte aponta para um lugar que não existe.";
+  if (t === "identidades") return "Há nomes apontando para pessoas diferentes.";
+  if (t === "comando") return "O atalho do Brain neste computador não está instalado.";
+  if (t === "tui") return "O modo de terminal, que é opcional, não está instalado.";
+  if (t === "permissões") return "O agente ainda pede confirmação demais.";
+  if (t === "framework" || t === "git fetch" || t === "hook pre-push") return "Há uma atualização do Brain para conferir.";
+  let s = d.replace(/`[^`]*`/g, "").replace(/\b(?:\.\/)?brain\b\s+\S+(?:\s+\S+)*/gi, "").replace(/\bdocker\b\s+\S+/gi, "o serviço").replace(/--\S+/g, "");
+  s = s.replace(/\s{2,}/g, " ").replace(/\s+([.,;])/g, "$1").replace(/\s*[—-]\s*$/, "").trim();
+  return s || "Precisa de atenção.";
+}
+function healthAction(c){
+  const fix = c.fix || null;
+  if (fix && fix.agent === "dump") return {label: "Processar", mode: "fix"};
+  if (fix && fix.agent === "connect") return {label: "Puxar de novo", mode: "fix"};
+  if (fix && fix.kind) {
+    const labels = {fts_stale: "Reindexar", views_stale: "Atualizar as telas", memory_unsynced: "Sincronizar", orphan_bridge_pid: "Reparar"};
+    return {label: labels[fix.kind] || "Reparar", mode: "kind", kind: fix.kind};
+  }
+  if (fix && fix.sys) return {label: "Agendar a rotina", mode: "fix"};
+  if (fix && fix.page) {
+    const labels = {todo: "Dar prazo", outbox: "Revisar", focus: "Abrir o plano", ask: "Resolver", "cfg/memoria": "Abrir Memória"};
+    return {label: labels[fix.page] || "Abrir", mode: "page", page: fix.page};
+  }
+  const title = c.title || "";
+  if (title === "views" || title === "índice") return {label: "Atualizar as telas", mode: "render"};
+  if (title === "noturno") return {label: "Abrir a rotina", mode: "page", page: "cfg/rotina"};
+  const pages = [
+    [/^memória/, "Abrir Memória", "cfg/memoria"],
+    [/^runner$/, "Abrir o agente", "cfg/agente"],
+    [/^fonte |^watch$/, "Abrir Fontes", "sources"],
+    [/^config$|^vault$|^comando$|^tui$/, "Abrir configuração", "cfg/inicio"],
+    [/^dono$|^identidades$/, "Abrir pessoas", "people"],
+    [/^PLANNING$/, "Abrir goals", "cols"],
+    [/^ledger$/, "Abrir a linha do tempo", "timeline"],
+    [/^calendário$/, "Abrir integrações", "cfg/integracoes"],
+    [/^feedback$/, "Abrir sugestões", "feedback"],
+    [/^framework$|^git fetch$|^hook/, "Ver novidades", "update"],
+    [/^permissões$/, "Abrir o agente", "cfg/agente"],
+    [/^inbox$/, "Processar", "ask"],
+    [/^mensagens$/, "Revisar", "outbox"],
+    [/^foco$/, "Abrir o plano", "focus"],
+    [/^propostas$|^perguntas$/, "Resolver", "ask"],
+    [/^ações sem prazo$/, "Dar prazo", "todo"],
+  ];
+  for (let i = 0; i < pages.length; i++) if (pages[i][0].test(title)) return {label: pages[i][1], mode: "goto", page: pages[i][2]};
+  return {label: "Abrir", mode: "goto", page: "cfg/inicio"};
+}
+V.health = () => {
+  const rows = (M.health || []).map((c, i) => {
+    const act = c.level === "ok" ? null : healthAction(c);
+    const btn = act ? ' <button type="button" class="btn tiny hact" data-hact="' + i + '" data-hmode="' + esc(act.mode) + '" data-hpage="' + esc(act.page || "") + '" data-hkind="' + esc(act.kind || "") + '">' + esc(act.label) + "</button>" : "";
+    const level = (c.level === "ok" || c.level === "warn" || c.level === "error") ? c.level : "warn";
+    return '<li class="health-row ' + level + '" data-sel="health:' + i + '"><span class="hicon">' + ({ok: "✓", warn: "⚠", error: "✗"}[level]) +
+      '</span> <span><b>' + esc(c.title) + "</b> — " + esc(healthCause(c)) + "</span>" + btn + "</li>";
+  }).join("");
+  return '<div class="pagehead"><div><h1>Saúde</h1><p class="sub">O que está em ordem e o que dá para resolver daqui.</p></div></div>' +
+    '<div class="health-tools"><button type="button" class="btn primary" id="hfix-all">Corrigir tudo o que é seguro</button></div>' +
+    panel("", '<ul class="feed health">' + rows + "</ul>");
+};
+V["cfg/saude"] = V.health;
 // os passos da configuração guiada moram aqui: a view só monta o esqueleto, o extra.js preenche pela ponte
 // (/api/onboard/*, os mesmos endpoints do /onboarding). Painel aberto como arquivo: só o aviso de abrir pelo app.
 const setupView = (step, title, lead) => () => '<div class="pagehead"><div>' + (step === "inicio" ? '<p class="kicker">Configuração guiada</p>' : "") +
@@ -1375,6 +1557,14 @@ function colsStatWire(){
   });
   const clear = document.querySelector("#cstatclear"); if (clear) clear.onclick = () => apply([]);
 }
+function foraDoPlano(){
+  const list = (M.actions || []).filter(a => a.open && !a.project);
+  const rows = list.map(a => "<li>" + aL(a.id) + " " + esc(a.title) + (a.owner_name ? " · " + esc(a.owner_name) : "") + "</li>").join("");
+  return panel("Fora do plano",
+    '<p class="muted small">Ações abertas sem projeto — decida se entra num projeto ou sai da lista.</p>' +
+    (rows ? '<ul class="feed">' + rows + "</ul>" : empty("Nenhuma ação aberta fora de um projeto.")),
+    ' id="fora-plano" style="margin-top:16px"');
+}
 V.cols = (q) => {
   const p = colsPath(), gid = p.gid, g = G[gid] || {projects: []}, pid = p.pid, did = p.did, fkey = p.f;
   const base = colsHash(gid, pid, did);
@@ -1414,7 +1604,7 @@ V.cols = (q) => {
     '<div class="cols"><section class="cols-col"><div class="cols-in"><h2>Goals <span class="fl-cnt">' + (filt ? gVis.length + " de " : "") + M.goals.length + "</span>" + plus("goal", "", "novo goal", true) + "</h2>" + col1 + "</div></section>" +
     '<section class="cols-col"><div class="cols-in"><h2>Projetos <span class="fl-cnt">' + (filt ? pVis.length + " de " : "") + g.projects.length + "</span>" + plus("project", gid, "novo projeto em " + gid, true, !gid) + "</h2>" + col2 + "</div></section>" +
     '<section class="cols-col"><div class="cols-in"><h2>Entregáveis' + (pid ? ' <span class="fl-cnt">' + P[pid].deliverables.length + "</span>" : "") + plus("deliv", pid, pid ? "novo entregável em " + pid : "escolha um projeto", false, !pid) + "</h2>" + col3 + "</div></section>" +
-    '<section class="cols-col cols-det">' + det + "</section></div>";
+    '<section class="cols-col cols-det">' + det + "</section></div>" + foraDoPlano();
 };
 // endereços antigos (#projects, #project/PROJ-1, #goal/GOAL-1) caem nas colunas sem empilhar histórico
 const colsRedirect = id => {
@@ -1750,7 +1940,7 @@ V["pf/visao"] = () => {
 V["pf/opps"] = (q) => {
   const fa = q.get("area") || "";
   const rows = PF.opportunities.filter(o => !fa || o.area === fa);
-  let h = '<div class="pagehead"><div><h1>Oportunidades</h1><p class="sub">Arraste o cartão para mudar o estágio — é o comando <code>brain opportunity status</code> (laterais pedem motivo).</p></div></div>' +
+  let h = '<div class="pagehead"><div><h1>Oportunidades</h1><p class="sub">Arraste o cartão para mudar o estágio. Os estágios laterais pedem um motivo.</p></div></div>' +
     '<div class="filters">' + dd("ofa", PF.areas.map(a => [a.id, a.name]), fa, "todas as áreas") + "</div>";
   const cardOf = o => '<article class="card pf-card' + (o.ice_suggested ? " is-sug" : "") + '" draggable="true" data-opp="' + esc(o.id) + '">' +
     '<header><span class="ids">' + oL(o.id) + "</span>" + (o.priority ? " " + chip("em-risco", o.priority) : "") + "</header>" +
@@ -1967,11 +2157,17 @@ function route(){
   if (typeof window.renderTabs === "function")
     window.renderTabs(view, (FACES.find(f => f[0] === faceOf(view)) || FACES[0])[2], PARENT);
   if (typeof window.renderFaces === "function") window.renderFaces(faceOf(view), FACES);
-  $("#view").innerHTML = V[view](q, arg && decodeURIComponent(arg));
+  let html;
+  try { html = V[view](q, arg && decodeURIComponent(arg)); }
+  catch (err) {
+    html = '<section class="panel"><h2>Não foi possível mostrar esta tela</h2><p>O conteúdo tinha um trecho que o painel não conseguiu ler. As outras telas seguem disponíveis.</p></section>';
+  }
+  $("#view").innerHTML = html;
+  if (window.BRAIN_ACT && typeof window.BRAIN_ACT.paint === "function") window.BRAIN_ACT.paint();
   if (typeof window.afterRoute === "function") window.afterRoute(view, q, arg);
   window.scrollTo(0, 0);
 }
-window.BRAIN = {M, A, D, P, G, PE, OPP, PROC, AREA, docUrl, safeUrl, normalizeBrain, go, route, chip, aL, dL, pL, peL, fmtD, fmtDW, donut, bar, esc, renderSafeMd,
+window.BRAIN = {M, A, D, P, G, PE, OPP, PROC, AREA, docUrl, safeUrl, normalizeBrain, go, route, chip, aL, dL, pL, peL, fmtD, fmtDW, donut, bar, esc, renderSafeMd, briefHtml, bdEnt,
   qArg, V, S_COLLAPSED, get S_SORT(){ return S_SORT; }, set S_SORT(v){ S_SORT = v; },
   cols: {path: colsPath, vis: colsVis, cur: colsCur, node: colsNode, href: colsHref, hash: colsHash, docs: DOCS, deliv: findDeliv, state: COLS},
   refresh: function(nm){                       // ponte CLI (./brain serve): novo view model → índices + views (troca atômica)
@@ -2040,7 +2236,7 @@ if (IS_SHELL) {
   } else if (window.BRAIN_AUTH) {
     window.BRAIN_AUTH.showAuthRequired();
   } else {
-    $("#view").innerHTML = '<section class="panel" data-auth-required="1"><h2>Sessão não autenticada</h2><p>Reabra via <code>./brain render --open</code> ou pelo app <b>Brain</b>.</p></section>';
+    $("#view").innerHTML = '<section class="panel" data-auth-required="1"><h2>Sessão não autenticada</h2><p>Reabra o painel pelo aplicativo <b>Brain</b>.</p></section>';
   }
 } else {
   route();
@@ -2068,7 +2264,7 @@ function syncVerBadge(){
     ? transTxt
     : (u.checked ? verTxt + (u.stale ? " · sem verificar" : " · em dia") : verTxt);
   b.classList.toggle("behind", behind);
-  b.title = behind ? "atualização disponível — comando `update`"
+  b.title = behind ? "atualização disponível"
                    : "Segundo Cérebro " + verTxt + (u.checked ? (u.stale ? " — verificação desatualizada" + (u.checked_at ? " (" + fmtDL(u.checked_at) + ")" : "") : " — em dia") : "");
 }
 (function(){
@@ -2118,7 +2314,7 @@ function syncVerBadge(){
         : verTxt + (u.checked ? (u.stale ? " · sem verificar" : " · em dia") : "") + (u.checked_at ? " · verificado " + fmtDL(u.checked_at) : "");
     }
     document.getElementById("newshow").textContent = behind
-      ? "No terminal, use o comando `update`."
+      ? "Abra o aplicativo Brain para atualizar."
       : (u.stale ? "Verificação desatualizada." : "Instalação em dia.") + (u.checked_at ? " · verificado " + fmtDL(u.checked_at) : "");
     if (act) act.hidden = !behind;
     if (log && !log.textContent) log.hidden = true;

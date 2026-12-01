@@ -1239,8 +1239,13 @@ def cli(args, brain) -> None:
             raise SystemExit(1)
         return
 
+    if util.is_agent() or util.is_nightly():
+        raise util.BrainError("só o dono aplica correção da saúde", code=4)
+    kind = getattr(args, "kind", None)
+    plan = plan_fix(brain)
+    if kind:
+        plan = {**plan, "actions": [a for a in plan.get("actions", []) if a.get("kind") == kind]}
     if not apply:
-        plan = plan_fix(brain)
         from . import memory_heal
         pending = memory_heal.load_state(brain.inst)
         if args.json:
@@ -1255,9 +1260,10 @@ def cli(args, brain) -> None:
                       f"{memory_heal.text(pending.get('code') or '')} — --apply refaz só essa etapa")
         return
 
-    res = apply_fix(brain)
+    res = apply_fix(brain, plan)
     from . import memory_heal
-    healed = memory_heal.repair(brain)
+    # --kind escolhe uma classe de achado da saúde; o reparo de memória só roda sem filtro
+    healed = memory_heal.repair(brain) if not kind else {"attempted": False}
     if healed.get("attempted"):
         res = {**res, "memory_repair": {"ok": healed.get("ok"), "code": healed.get("code") or "",
                                          "stage": healed.get("stage") or "",
@@ -1302,6 +1308,21 @@ def fix_for(c: dict) -> dict | None:
                 if ("nunca rodou" in detail or "não tem noturno" in detail) else None)
     if t == "ações sem prazo":
         return {"label": "ir às ações e dar prazo", "go": (2, 0), "page": "todo"}
+    if t == "views":
+        return {"label": "Reparar", "kind": "views_stale"}
+    if t == "índice":
+        return {"label": "Reindexar", "kind": "fts_stale"}
+    if t == "memória":
+        detail = (c.get("detail") or "").lower()
+        if "fora do ar" in detail or "não respondeu" in detail or "erro" in detail:
+            return {"label": "Abrir Memória", "page": "cfg/memoria"}
+        return {"label": "Sincronizar", "kind": "memory_unsynced"}
+    if t == "runner":
+        return {"label": "Abrir Agentes", "page": "cfg/agente"}
+    if t == "calendário":
+        return {"label": "Abrir Integrações", "page": "cfg/integracoes"}
+    if t == "config":
+        return {"label": "Abrir configuração", "page": "cfg/inicio"}
     if t.startswith("fonte "):
         return {"label": "puxar agora com o agente", "agent": "connect", "key": t.split(" ", 1)[1]}
     if t == "mensagens":
@@ -1313,3 +1334,69 @@ def fix_for(c: dict) -> dict | None:
     if t == "perguntas":
         return {"label": "ir às perguntas do agente", "go": (4, 0), "page": "ask"}
     return None
+
+
+def plain_cause(c: dict) -> str:
+    """Causa em português, para quem usa o painel. A CLI continua com `detail` (pode citar comando)."""
+    title = c.get("title") or ""
+    detail = c.get("detail") or ""
+    low = detail.lower()
+    if title == "noturno" and ("nunca rodou" in low or "não tem noturno" in low or "schedule" in low):
+        return "A rotina diária ainda não está agendada."
+    if title == "noturno" and ("authentication" in low or "login" in low or "fallback" in low):
+        return "A rotina diária rodou, mas o agente não entrou. Abra Agentes e entre de novo."
+    if title == "views" and "ausente" in low:
+        return "As telas ainda não foram geradas."
+    if title == "views":
+        return "As telas estão desatualizadas."
+    if title == "índice":
+        return "A busca interna está desatualizada."
+    if title == "memória" and ("fora do ar" in low or "não respondeu" in low or "docker" in low):
+        return "O servidor de memória não está respondendo."
+    if title == "memória":
+        return "A memória está dessincronizada com o que está no cérebro."
+    if title == "máquina" and "docker" in low:
+        return "Falta o runtime de contêiner para a memória funcionar."
+    if title == "máquina" and "git" in low:
+        return "Falta o git nesta máquina."
+    if title == "feedback" and "token" in low:
+        return "Há sugestões esperando publicação e ainda falta a chave do GitHub."
+    if title == "config":
+        return "A configuração inicial ainda não foi feita."
+    if title == "vault":
+        return "Falta uma pasta do cérebro. A instalação precisa ser concluída."
+    if title == "runner":
+        return "O agente não está pronto para ler as fontes."
+    if title == "calendário":
+        return "O foco na agenda do Google ainda não está conectado."
+    if title.startswith("fonte "):
+        return "A fonte falhou nas últimas tentativas. O acesso pode ter expirado."
+    text = re.sub(r"`[^`]*`", "", detail)
+    text = re.sub(r"(?i)(?:\./)?brain\b[^\n.;]*", "", text)
+    text = re.sub(r"(?i)\bdocker\b[^\n.;]*", "", text)
+    text = re.sub(r"--\S+", "", text)
+    text = re.sub(r"\s{2,}", " ", text).strip(" —-;,.")
+    if not text or text.lower().startswith("brain"):
+        return "Algo precisa de atenção."
+    if "--" in text or "docker " in text.lower():
+        return "Algo precisa de atenção."
+    return text
+
+
+def health_rows(brain, online: bool = False, probe_agent: bool = False) -> list[dict]:
+    """O mesmo conjunto do `doctor --json`, com causa em português e se há correção.
+
+    Quem aplica a correção é o dono (painel, TUI ou CLI). Esta função só lê.
+    """
+    rows = []
+    for c in checks(brain, online=online, probe_agent=probe_agent or online):
+        fix = fix_for(c)
+        rows.append({
+            "level": c["level"],
+            "title": c["title"],
+            "detail": c["detail"],
+            "cause": plain_cause(c),
+            "fixable": bool(fix),
+            "fix": fix,
+        })
+    return rows

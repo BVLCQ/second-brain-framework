@@ -1230,7 +1230,7 @@ def _local_emb_preflight(brain, ui, mode: str, *, provider: str | None = None) -
 
 
 
-def _announce_memory_ready(brain, ui, mode: str, banks: list[str]) -> None:
+def _announce_memory_ready(brain, ui, mode: str, banks: list[str]) -> bool:
     """Confere de ponta a ponta e só então diz que a memória está pronta."""
     from . import memory_heal
     probe = memory_heal.verify_roundtrip(brain, mode=mode)
@@ -1238,11 +1238,12 @@ def _announce_memory_ready(brain, ui, mode: str, banks: list[str]) -> None:
         memory_heal.clear_state(brain.inst)
         nomes = ", ".join(banks)
         ui.say(f"✓ {probe['message']} ({nomes})")
-        return
+        return True
     memory_heal.save_state(brain.inst, code=probe.get("code") or "verify_failed",
                            stage=probe.get("stage") or "verify", detail=probe.get("detail") or "")
     ui.say("✗ " + probe.get("message", memory_heal.text("verify_failed"))
            + " O passo ficou não concluído.")
+    return False
 
 
 def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None = None,
@@ -1324,7 +1325,12 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
     else:
         memory._apply_mode(brain, "full", approval=gate)
         memory.setup(brain)
-        _announce_memory_ready(brain, ui, "full", [mem["bank"]])
+        if _announce_memory_ready(brain, ui, "full", [mem["bank"]]):
+            try:
+                memory.client(brain).health_llm(mem["bank"])
+                ui.say("✓ LLM verificado no servidor (health/llm) — o custo aparece na tela de Memória")
+            except util.BrainError as e:
+                ui.say(f"⚠ verificação do LLM falhou: {e} — confira a chave e o provedor na tela de Memória")
     from . import services as _services
     note = _services.install_watchdog(brain.inst)
     if note:

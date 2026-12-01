@@ -57,6 +57,9 @@ TOOLS = [
                     "ou sql (SELECT somente-leitura, ≤500 linhas).",
      _schema({"entity": S, "person": S, "sql": S,
               "open": {"type": "boolean"}, "overdue": {"type": "boolean"}, "project": S})),
+    ("brain_health", "Saúde da instância: as mesmas linhas do doctor (nível, título, causa em português "
+                     "e se há correção). Somente leitura — aplicar a correção é do dono.",
+     _schema({"online": {"type": "boolean"}})),
 ]
 
 
@@ -205,6 +208,9 @@ def call_tool(name: str, args: dict) -> object:
         return search.search(brain, args.get("query", ""), int(args.get("limit") or 20)) or {"resultado": "não consta"}
     if name == "brain_query":
         return _query_index(brain, args)
+    if name == "brain_health":
+        from . import doctor
+        return doctor.health_rows(brain, online=bool(args.get("online")))
     m = model.build(brain)
     if name == "brain_overview":
         return _overview(m, args)

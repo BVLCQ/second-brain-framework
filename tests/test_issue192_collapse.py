@@ -133,7 +133,7 @@ class PanelCollapseTest(_Fixture):
         vm = render.view_model(self.b)
         script = """
 const fs = require("fs");
-const model = JSON.parse(process.argv[1]);
+const model = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const dummyEl = {innerHTML: "", textContent: "", dataset: {}, classList: {toggle(){}, add(){}, remove(){}, contains: () => false}, addEventListener(){}};
 global.document = {getElementById: id => id === "data" ? {textContent: JSON.stringify(model)} : dummyEl, querySelector: () => dummyEl,
   querySelectorAll: () => [], addEventListener(){}, documentElement: {dataset: {}}};
@@ -142,7 +142,16 @@ global.localStorage = {getItem: () => null, setItem(){}}; global.matchMedia = ()
 global.location = {hash: "sources"};
 eval(fs.readFileSync("brainlib/assets/src/core.js", "utf8"));
 """ + body
-        proc = subprocess.run([node, "-e", script, json.dumps(vm, default=str)], capture_output=True, text=True, cwd=ROOT)
+        # O modelo vai num arquivo: no argv ele estoura o limite do sistema quando a gaveta entra no view model.
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as sf:
+            sf.write(script)
+            script_path = sf.name
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as mf:
+            json.dump(vm, mf, default=str)
+            model_path = mf.name
+        self.addCleanup(lambda: Path(script_path).unlink(missing_ok=True))
+        self.addCleanup(lambda: Path(model_path).unlink(missing_ok=True))
+        proc = subprocess.run([node, script_path, model_path], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
 

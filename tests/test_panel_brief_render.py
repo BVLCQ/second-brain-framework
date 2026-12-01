@@ -225,6 +225,33 @@ click();
 out.toggle.push({ max: body.style.maxHeight, aria: btn.attrs["aria-expanded"], parts: btn.parts.map(p => (typeof p === "string" ? p : p.className + ":" + p.textContent)) });
 click();
 out.persist = card(fourText).html;
+out.badParen = c.BRAIN.briefHtml("veja `(TASK-0001)` agora");
+out.badOther = ["#TASK-0001", "✓ TASK-0007", "1x PROJ-1.2", "[GOAL-1]"].map(s => c.BRAIN.briefHtml("veja `" + s + "` agora"));
+out.act = c.win.BRAIN_ACT.sample([
+  {cmd: "brain action close TASK-0007 \"Conferir o forno\"", ago: 120000},
+  {cmd: "brain doctor --online", ok: false, cause: "docker compose up falhou", detail: "brain render --no-harvest\ndocker logs hindsight"},
+]);
+const lay = JSON.parse(JSON.stringify(baseModel));
+const longQ = "Qual farinha o fornecedor manda nesta semana? " + "farinha ".repeat(20);
+const longM = "Olá, preciso da farinha especial para a fornada. ".repeat(8);
+lay.questions = [{id:"ASK-0001", status:"aberta", text: longQ, options:["A"], context:["forno"]}];
+lay.proposals = [];
+lay.focus = null;
+lay.outbox = [{id:"MSG-0001", status:"rascunho", to_name:"fornecedor", to:"contato@example.com", text: longM}];
+lay.actions = (lay.actions || []).concat([{id:"TASK-0099", title:"Varrer a calçada", open:true, project:"", list:"mine", owner_name:"marina-demo", status:"aberta"}]);
+lay.counts = Object.assign({}, lay.counts, {mine_open: 3, mine_overdue: 1, waiting_open: 2});
+c.BRAIN.refresh(lay);
+c.flush();
+const home = c.BRAIN.V.home();
+const cols = c.BRAIN.V.cols(new URLSearchParams());
+lay.health = [
+  {level:"warn", title:"views", detail:"nunca renderizado — rode `brain render`", cause:"As telas ainda não foram geradas.", fix:{label:"Reparar", kind:"views_stale"}},
+  {level:"warn", title:"noturno", detail:"nunca rodou — `brain setup`", cause:"A rotina diária ainda não está agendada.", fix:{label:"agendar", sys:"sys:schedule"}},
+  {level:"error", title:"memória", detail:"rode `docker logs hindsight`", cause:"O servidor de memória não está respondendo.", fix:{label:"Abrir Memória", page:"cfg/memoria"}},
+];
+c.BRAIN.refresh(lay);
+c.flush();
+out.layout = {home: home, cols: cols, longQ: longQ, longM: longM, health: c.BRAIN.V["cfg/saude"]()};
 console.log(JSON.stringify(out));
 """
 
@@ -449,6 +476,47 @@ class PanelBriefRenderTests(unittest.TestCase):
         update = (ROOT / "commands/update/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("commands/brief/SKILL.md", update)
         self.assertIn("note write brief --file", update)
+
+    def test_span_com_id_mal_formado_nao_quebra(self):
+        h = self.o["badParen"]
+        self.assertIn('<code class="bd-code">', h)
+        self.assertIn("(TASK-0001)", h)
+        self.assertNotIn("TypeError", h)
+        for piece in self.o["badOther"]:
+            self.assertIn('<code class="bd-code">', piece)
+
+    def test_gaveta_de_atividade_nao_mostra_comando(self):
+        rows = self.o["act"]
+        self.assertIn("Fechei «Conferir o forno»", rows[0]["line"])
+        self.assertIn("(você, há 2 min)", rows[0]["line"])
+        for row in rows:
+            self.assertFalse(row["line"].startswith("brain "), row["line"])
+            self.assertNotIn("docker ", row["line"])
+            self.assertNotIn("docker ", row["detail"])
+            self.assertFalse(row["detail"].lstrip().startswith("brain "))
+
+    def test_inicio_cockpit_e_fora_do_plano(self):
+        home, cols = self.o["layout"]["home"], self.o["layout"]["cols"]
+        self.assertIn('class="cockpit"', home)
+        self.assertIn("Me devem", home)
+        self.assertIn("Precisa de você", home)
+        self.assertIn("Hoje e próximos 7 dias", home)
+        self.assertIn("Conquistas recentes", home)
+        self.assertIn('data-need-full="1"', home)
+        self.assertIn(self.o["layout"]["longQ"], home)
+        self.assertIn(self.o["layout"]["longM"], home)
+        self.assertNotIn("Decisões recentes", home)
+        self.assertNotIn("Decisões 30d", home)
+        self.assertIn("Fora do plano", cols)
+        self.assertIn("decida se entra num projeto ou sai da lista", cols)
+        self.assertIn("Varrer a calçada", cols)
+        health = self.o["layout"]["health"]
+        self.assertIn("Agendar", health)
+        self.assertIn("Atualizar as telas", health)
+        self.assertIn("Abrir Memória", health)
+        self.assertNotIn("brain ", health)
+        self.assertNotIn("docker ", health)
+
 
 
 if __name__ == "__main__":

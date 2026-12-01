@@ -41,7 +41,7 @@ STATIC_COPY = {
 # versionado, não entrada externa. O modelo chega por argv como JSON.
 NODE = r"""
 const fs = require("fs");
-const model = JSON.parse(process.argv[1]);
+const model = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const dummyEl = {innerHTML: "", textContent: "", dataset: {}, classList: {toggle(){}, add(){}, remove(){}, contains: () => false}, addEventListener(){}};
 global.document = {getElementById: id => id === "data" ? {textContent: JSON.stringify(model)} : dummyEl, querySelector: () => dummyEl,
   querySelectorAll: () => [], addEventListener(){}, documentElement: {dataset: {}}};
@@ -54,7 +54,7 @@ const first = a => (a && a[0] && a[0].id) || "";
 const ids = {action: first(M.actions), decision: first(M.decisions), project: first(M.projects),
   person: (M.people[1] || M.people[0]).id, "pf/opp": first(M.portfolio.opportunities),
   "pf/proc": first(M.portfolio.processes), "pf/area": first(M.portfolio.areas)};
-if (process.argv[2]) ids.person = process.argv[2];
+if (process.argv[3]) ids.person = process.argv[3];
 const out = {}, threw = {};
 for (const k of Object.keys(V)) {
   try { out[k] = String(V[k](new URLSearchParams(""), ids[k] || "")); } catch (e) { threw[k] = String(e).slice(0, 160); }
@@ -89,7 +89,11 @@ class PanelLinkAudit(unittest.TestCase):
             "to": "marina-demo", "text": "Oi! Segue a receita da fornada.", "ref": cls.art, "why": "pediu ontem"}})
         vm = render.view_model(cls.b)
         cls.vm = vm
-        proc = subprocess.run(["node", "-e", NODE, json.dumps(vm, default=str)], capture_output=True, text=True, cwd=ROOT)
+        model_path = Path(cls._td.name) / "model.json"
+        script_path = Path(cls._td.name) / "audit.js"
+        model_path.write_text(json.dumps(vm, default=str), encoding="utf-8")
+        script_path.write_text(NODE, encoding="utf-8")
+        proc = subprocess.run(["node", str(script_path), str(model_path)], capture_output=True, text=True, cwd=ROOT)
         assert proc.returncode == 0, proc.stderr
         data = json.loads(proc.stdout)
         cls.pages, cls.threw = data["out"], data["threw"]
@@ -122,8 +126,9 @@ class PanelLinkAudit(unittest.TestCase):
         com = [p for p in self.vm["people"] if (p.get("last_interaction") or {}).get("artifact")]
         self.assertTrue(com)
         pid = com[0]["id"]
-        proc = subprocess.run(["node", "-e", NODE, json.dumps(self.vm, default=str), pid],
-                              capture_output=True, text=True, cwd=ROOT)
+        proc = subprocess.run(
+            ["node", str(Path(self._td.name) / "audit.js"), str(Path(self._td.name) / "model.json"), pid],
+            capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         page = json.loads(proc.stdout)["out"]["person"]
         self.assertIn(f'data-read="{com[0]["last_interaction"]["artifact"]}"', page)
