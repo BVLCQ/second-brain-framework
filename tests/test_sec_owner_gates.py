@@ -293,5 +293,63 @@ class WatchOwnerAndParserTest(_Env):
 
 
 
+class FeedbackActorTest(_Env):
+    def test_agent_cannot_forge_push_retract_or_batch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            b = _brain(root)
+            from brainlib import feedback
+            feedback.add(b, "bug", "Falha na marina-demo", "corpo", by="owner")
+            b.record_one({"type": "feedback.pushed", "id": "FB-0001", "by": "owner",
+                          "data": {"number": 7, "url": "https://github.com/BVLCQ/second-brain-framework/issues/7"}})
+            (root / "config" / ".env").write_text("GITHUB_TOKEN=fake-token-teste\n", encoding="utf-8")
+            ledger = b.ledger_path.read_bytes()
+            env = {"BRAIN_AGENT": "1"}
+            pushed = _run(root, "feedback", "pushed", "FB-0001", "--number", "1", "--url", "https://example.com/x", env=env)
+            self.assertEqual(pushed.returncode, 4, pushed.stderr)
+            batch = root / "lote.json"
+            batch.write_text(
+                '{"type":"feedback.pushed","id":"FB-0001","by":"owner","data":{"number":1,"url":"https://github.com/BVLCQ/second-brain-framework/issues/1"}}',
+                encoding="utf-8")
+            added = _run(root, "add", "--file", str(batch), env=env)
+            self.assertEqual(added.returncode, 4, added.stderr)
+            calls = []
+
+            def boom(*a, **k):
+                calls.append(1)
+                raise AssertionError("urlopen")
+
+            import urllib.request
+            orig = urllib.request.urlopen
+            urllib.request.urlopen = boom
+            try:
+                for by in ("system", "owner"):
+                    r = _run(root, "feedback", "retract", "FB-0001", "--withdraw", "--by", by, "--reason", "r", env=env)
+                    self.assertEqual(r.returncode, 4, r.stderr)
+            finally:
+                urllib.request.urlopen = orig
+            self.assertEqual(calls, [])
+            self.assertEqual(b.ledger_path.read_bytes(), ledger)
+
+    def test_schema_rejects_url_outside_the_issue(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = _brain(Path(td))
+            from brainlib import feedback, schema
+            feedback.add(b, "bug", "Falha na marina-demo", "corpo", by="owner")
+            with self.assertRaises(util.BrainError) as cm:
+                b.record_one({"type": "feedback.pushed", "id": "FB-0001", "by": "owner",
+                              "data": {"number": 1, "url": "https://example.com/x"}})
+            self.assertEqual(cm.exception.code, 4)
+            with self.assertRaises(util.BrainError):
+                schema.check_issue_url("https://github.com/evil/other/issues/1", 1, "BVLCQ/second-brain-framework")
+
+    def test_headless_denies_watch_mutations(self):
+        from brainlib import runner
+        blob = "\n".join(runner.disallowed_tools({"runner": {}, "oppdrive": {}}))
+        for needle in ("watch add", "watch edit", "watch remove", "watch.toml"):
+            self.assertIn(needle, blob, needle)
+
+
+
 if __name__ == "__main__":
     unittest.main()

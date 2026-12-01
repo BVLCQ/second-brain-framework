@@ -352,6 +352,7 @@ def push(brain: Brain, fid: str, *, approval: str = "", by: str = "owner") -> di
                               f"`brain feedback push {fid} --approval ok` de novo", code=4) from e
     try:
         url = util.require_http_url(res.get("url", ""), "url")
+        schema.check_issue_url(url, int(res["number"]), brain.inst.cfg["feedback"]["repo"])
     except util.BrainError as e:
         num = res.get("number")
         num_hint = num if num is not None else "<n>"
@@ -407,11 +408,16 @@ def retract(brain: Brain, fid: str, *, mode: str, reason: str, body: str | None 
         if body is not None and body.strip():
             raise util.BrainError(f"{fid}: --withdraw não altera o corpo da issue — use --correct para corrigir texto",
                                   code=2)
-        if by == "agent":
+        if util.is_agent() and not util.is_nightly():
+            by = "agent"
+        if by == "agent" or (util.is_agent() and not util.is_nightly()):
             if f.added_by != "agent" and f.pushed_by != "agent":
                 raise util.BrainError(f"{fid}: agente só pode retratar issue criada ou publicada por agente", code=4)
             if not evidence:
                 raise util.BrainError(f"{fid}: retratar como agente exige evidência (--evidence ou --source)", code=4)
+            by = "agent"
+        elif not util.is_nightly():
+            gates.require_owner_present(f"feedback retract {fid}")
 
     comment_body = (f"Retratado pelo Segundo Cérebro: {reason}" if mode == "withdraw"
                     else f"Texto corrigido pelo Segundo Cérebro: {reason}")
@@ -446,6 +452,7 @@ def retract(brain: Brain, fid: str, *, mode: str, reason: str, body: str | None 
                               "issues no repo de [feedback] e tente de novo (o valor nunca aparece no chat)", code=4)
 
     repo = brain.inst.cfg["feedback"]["repo"]
+    schema.check_issue_url(f.url or "", f.number, repo)
     net_kw = {"urlopen": urlopen} if urlopen is not None else {}
     try:
         if mode == "withdraw":
@@ -662,12 +669,15 @@ def cli(args, brain: Brain) -> None:
         else:
             _out(args, ev, f"✓ {line(brain.state.feedbacks[args.id])}")
     elif c == "pushed":
+        gates.require_owner_present(f"feedback pushed {args.id}")
         _need(brain, args.id)
         url = util.require_http_url(args.url, "--url")
+        url = schema.check_issue_url(url, args.number, brain.inst.cfg["feedback"]["repo"])
         brain.record_one({"type": "feedback.pushed", "id": args.id, "by": "owner",
                           "data": {"number": args.number, "url": url}})
         print(f"✓ {line(brain.state.feedbacks[args.id])}")
     elif c == "failed":
+        gates.require_owner_present(f"feedback failed {args.id}")
         _need(brain, args.id)
         brain.record_one({"type": "feedback.failed", "id": args.id, "by": "system",
                           "data": {"error": args.error}})

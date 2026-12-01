@@ -154,6 +154,25 @@ def _need(cond: bool, msg: str) -> None:
         raise BrainError(msg, code=4)
 
 
+_ISSUE_URL_RE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/issues/(\d+)$")
+
+
+def check_issue_url(url: str, number: int, repo: str | None = None) -> str:
+    """URL de issue no formato https://github.com/<dono>/<repo>/issues/<number>.
+
+    Sem repo, só a forma e o número. Com repo, a URL tem de ser a desse repositório."""
+    if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
+        raise BrainError("number deve ser inteiro positivo (o número do issue no GitHub)", code=4)
+    m = _ISSUE_URL_RE.fullmatch(url or "")
+    if not m or int(m.group(3)) != number:
+        raise BrainError(
+            f"url de issue inválida: precisa ser https://github.com/<repo>/issues/{number}",
+            code=4)
+    if repo and f"{m.group(1)}/{m.group(2)}" != repo:
+        raise BrainError(f"url de issue fora do repo configurado ({repo})", code=4)
+    return url
+
+
 def _person(state, pid: str, field: str) -> None:
     _need(pid in state.people, f"{field}: pessoa '{pid}' não registrada — resolva com "
           f"`brain person resolve` ou registre com `brain person add` antes")
@@ -389,6 +408,7 @@ def _validate_feedback(t: str, ev: dict, data: dict, state) -> None:
     if t == "feedback.pushed":
         _need(isinstance(data["number"], int) and not isinstance(data["number"], bool) and data["number"] > 0,
               "number deve ser inteiro positivo (o número do issue no GitHub)")
+        check_issue_url(str(data.get("url") or ""), data["number"])
         _need(f.status in ("pendente", "falhou"), f"{eid} está '{f.status}' — issue já criada")
     elif t == "feedback.approved":
         _need(f.status in ("pendente", "falhou"), f"{eid} está '{f.status}' — só rascunho pode ser aprovado")
@@ -419,6 +439,7 @@ def _validate_feedback(t: str, ev: dict, data: dict, state) -> None:
         _need(isinstance(data["reason"], str) and bool(data["reason"].strip()), "feedback.retracted: reason obrigatório")
         _need(isinstance(data["number"], int) and not isinstance(data["number"], bool) and data["number"] > 0,
               "number deve ser inteiro positivo")
+        check_issue_url(str(data.get("url") or ""), data["number"])
         if data["mode"] == "correct":
             _need(ev.get("by") == "owner", f"{eid}: retract --correct exige o dono (by=owner)")
         elif ev.get("by") == "agent":
