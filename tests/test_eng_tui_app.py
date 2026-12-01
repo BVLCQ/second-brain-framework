@@ -68,7 +68,7 @@ def _brain(tmp: Path) -> Brain:
 @unittest.skipUnless(HAVE_TEXTUAL, "textual não instalado (./brain tui --setup)")
 class PickerUnmountTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.b = _brain(Path(self.tmp.name))
         self.inst = self.b.inst
@@ -113,7 +113,7 @@ class PickerUnmountTest(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(HAVE_TEXTUAL, "textual não instalado (./brain tui --setup)")
 class DoctorFixNavigationTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.b = _brain(Path(self.tmp.name))
         self.inst = self.b.inst
@@ -169,7 +169,7 @@ class DoctorFixNavigationTest(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(HAVE_TEXTUAL, "textual não instalado (./brain tui --setup)")
 class ActionDuplicateConfirmTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.b = _brain(Path(self.tmp.name))
         self.a1 = self.b.record_one({
@@ -226,7 +226,7 @@ class ActionDuplicateConfirmTest(unittest.IsolatedAsyncioTestCase):
         from brainlib.tui.app import BrainApp
         from brainlib.tui.modals import ConfirmModal
 
-        tmp2 = tempfile.TemporaryDirectory()
+        tmp2 = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp2.cleanup)
         root = Path(tmp2.name)
         _inst(root)                                    # a mesma instância do harness…
@@ -280,7 +280,7 @@ class ActionDuplicateConfirmTest(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(HAVE_TEXTUAL, "textual não instalado (./brain tui --setup)")
 class TuiHygieneTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.b = _brain(Path(self.tmp.name))
         self.b.record_one({"type": "area.added", "id": "operacoes", "by": "owner", "data": {"name": "Operações"}})
