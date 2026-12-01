@@ -12,6 +12,7 @@ from rich.text import Text
 
 from .. import feedback as feedback_mod, ice_rubric, schema, util
 from . import dates
+from .sanitize import scrub_terminal
 
 RED, AMB, GRN, CYN, VIO, DIM, FAINT = "red", "yellow", "green", "cyan", "magenta", "dim", "dim italic"
 PNK = "hot_pink"   # ICE sugerido pelo agente (volta às cores normais quando o dono confirma/muda)
@@ -102,6 +103,10 @@ def status_mark(a: dict) -> Text:
 
 # ── linhas ──────────────────────────────────────────────────────────────────
 def row(store, it, width: int) -> Text:
+    return scrub_terminal(_row(store, it, width))
+
+
+def _row(store, it, width: int) -> Text:
     k, d = it.kind, it.data
     if k == "action":
         g, gs = GLYPH.get(d["status"], ("○", DIM))
@@ -363,6 +368,10 @@ def _links(store, ids: list[str]) -> Text:
 
 
 def detail(store, it) -> Text:
+    return scrub_terminal(_detail(store, it))
+
+
+def _detail(store, it) -> Text:
     if it is None:
         return Text("Nada aqui.", DIM)
     fn = {"resumo": d_resumo, "action": d_action, "g": d_plan, "p": d_plan, "d": d_plan, "prop": d_prop,

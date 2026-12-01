@@ -156,6 +156,19 @@ class QueryTests(unittest.TestCase):
                     index.query_sql(con, bad)
             self.assertEqual(index.query_sql(con, "SELECT COUNT(*) n FROM actions")[0]["n"], 2)
 
+    def test_recursive_cte_hits_deadline(self):
+        import time
+        stmt = ("select count(*) from (with recursive c(x) as "
+                "(select 1 union all select x+1 from c) select x from c)")
+        with self._con() as con:
+            t0 = time.monotonic()
+            with self.assertRaises(util.BrainError) as cm:
+                index.query_sql(con, stmt)
+            elapsed = time.monotonic() - t0
+            self.assertIn("tempo ou memória", str(cm.exception))
+            self.assertLess(elapsed, 8)
+            self.assertEqual(index.query_sql(con, "SELECT 1 AS n")[0]["n"], 1)
+
     def test_event_classes(self):
         with self._con() as con:
             rows = {r["class"]: r["n"] for r in

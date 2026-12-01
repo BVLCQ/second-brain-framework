@@ -117,10 +117,11 @@ timeout_min = 45
 fallback = true   # se o agente escolhido morrer antes de produzir algo (ex.: sem login), o noturno tenta o próximo da ordem automática
 schedule = "09:00"              # horário da sincronização diária (HH:MM, ou "off" / "nao-agendar")
 model = "claude-haiku-5-5"      # modelo do claude no noturno; vazio = padrão do claude
-# Ferramentas nativas: o preset claude já libera todas, sem pergunta — `Bash` inteiro (qualquer comando), Read, Edit, Write,
-# Glob, Grep, NotebookEdit, WebFetch, WebSearch e Task. Nada a configurar aqui, e nenhum ASK `permissao` delas.
+# Ferramentas nativas do chat (`.claude/settings.json`): Bash só em `./brain`, `git status`/`diff`/`log`,
+# `ls` e `rg`, mais Read, Edit, Write, Glob, Grep, NotebookEdit, WebSearch e Task. Sem Bash irrestrito
+# e sem WebFetch. O sandbox nega config/.env, ~/.ssh e ~/.aws. O noturno não herda esse allow.
 # Só MCP precisa de lista (abaixo); escrita no mundo exterior segue só pelas portas.
-# A mesma lista alimenta o chat do Claude Code: `./brain agent permissions` a copia para .claude/settings.local.json.
+# `./brain agent permissions` grava o MCP e as pastas da instância em .claude/settings.local.json.
 # Ferramentas MCP de LEITURA que o agente headless pode usar (noturno e TUI), no formato do claude
 # (`mcp__<servidor>__<ferramenta>`). Sem isto o `claude -p` não tem como pedir permissão e as fontes são negadas.
 allow = []

@@ -15,6 +15,7 @@ import fcntl
 import json
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -27,6 +28,12 @@ SCHEMA_VERSION = "2"
 BUSY_TIMEOUT_MS = 2000
 RAW_TEXT = {".md", ".txt", ".csv", ".json", ".html", ".htm", ".vtt", ".srt", ".tsv"}
 QUERY_LIMIT = 500
+# Uma SELECT do agente não pode pendurar o processo: prazo curto e teto de heap/valor.
+# soft_heap_limit desce e volta (o hard trava o processo inteiro e não sobe mais).
+SQL_DEADLINE_S = 3.0
+SQL_PROGRESS_EVERY = 10_000
+SQL_HEAP_LIMIT = 128 * 1024 * 1024
+SQL_VALUE_LIMIT = 8 * 1024 * 1024
 
 # eventos que são telemetria de fonte (ficam no ledger; nas views de índice, filtrados por classe)
 TELEMETRY = re.compile(r"^(connector\.|snapshot|repos\.|nightly\.|render\.|index\.)")
@@ -577,11 +584,79 @@ FORBIDDEN_SQL = re.compile(r"\b(insert|update|delete|drop|attach|detach|pragma|c
                            re.I)
 
 
+def _length_limit(con, limit: int):
+    """SQLITE_LIMIT_LENGTH nesta conexão. 3.11+ usa setlimit; antes, sqlite3_limit no db."""
+    if hasattr(con, "setlimit") and hasattr(sqlite3, "SQLITE_LIMIT_LENGTH"):
+        return con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, limit)
+    import ctypes
+    import ctypes.util
+    libname = ctypes.util.find_library("sqlite3")
+    if not libname:
+        return None
+    try:
+        lib = ctypes.CDLL(libname)
+    except OSError:
+        return None
+    if not hasattr(lib, "sqlite3_limit"):
+        return None
+    lib.sqlite3_limit.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    lib.sqlite3_limit.restype = ctypes.c_int
+    db = ctypes.cast(id(con), ctypes.POINTER(ctypes.c_void_p))[2]
+    if not db:
+        return None
+    current = lib.sqlite3_limit(db, 0, -1)
+    if not (1_000 <= current <= 2**31):
+        return None
+    lib.sqlite3_limit(db, 0, int(limit))
+    return current
+
+
+def _sql_too_heavy(err: BaseException) -> bool:
+    low = str(err).lower()
+    return any(s in low for s in ("interrupted", "abort", "out of memory", "too big", "string or blob"))
+
+
 def query_sql(con, stmt: str) -> list[dict]:
     stmt = stmt.strip().rstrip(";")
     if ";" in stmt or FORBIDDEN_SQL.search(stmt) or not stmt.lower().startswith("select"):
         raise util.BrainError("query sql: uma instrução SELECT apenas, sem ; extra (índice é somente-leitura)",
                               code=4)
-    cur = con.execute(f"SELECT * FROM ({stmt}) LIMIT {QUERY_LIMIT}")
-    cols = [d[0] for d in cur.description]
-    return [dict(zip(cols, r)) for r in cur.fetchall()]
+    prev_len = None
+    try:
+        prev_len = _length_limit(con, SQL_VALUE_LIMIT)
+    except (sqlite3.Error, AttributeError, OSError):
+        prev_len = None
+    prev_heap = None
+    try:
+        row = con.execute("PRAGMA soft_heap_limit").fetchone()
+        prev_heap = int(row[0]) if row and row[0] is not None else 0
+        con.execute(f"PRAGMA soft_heap_limit={SQL_HEAP_LIMIT}")
+    except sqlite3.Error:
+        prev_heap = None
+    deadline = time.monotonic() + SQL_DEADLINE_S
+
+    def _progress() -> int:
+        return 1 if time.monotonic() >= deadline else 0
+
+    con.set_progress_handler(_progress, SQL_PROGRESS_EVERY)
+    try:
+        cur = con.execute(f"SELECT * FROM ({stmt}) LIMIT {QUERY_LIMIT}")
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+    except (sqlite3.OperationalError, sqlite3.DataError, MemoryError) as e:
+        if _sql_too_heavy(e):
+            raise util.BrainError("query sql: tempo ou memória esgotados — a consulta passou do limite "
+                                  "(índice é somente-leitura)", code=4) from e
+        raise
+    finally:
+        con.set_progress_handler(None, 0)
+        if prev_len is not None:
+            try:
+                _length_limit(con, prev_len)
+            except (sqlite3.Error, AttributeError, OSError):
+                pass
+        if prev_heap is not None:
+            try:
+                con.execute(f"PRAGMA soft_heap_limit={prev_heap}")
+            except sqlite3.Error:
+                pass
