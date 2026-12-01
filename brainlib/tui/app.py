@@ -1172,13 +1172,14 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
 
     # ── execução ───────────────────────────────────────────────────────────
     def run_cmds(self, cmds: list[list[str]], render: bool = True, after: Callable[[], None] | None = None,
-                 show: str | None = None, on_fail: Callable[[], None] | None = None) -> None:
+                 show: str | None = None, on_fail: Callable[[], None] | None = None,
+                 env_extra: dict | None = None) -> None:
         """Roda comandos `brain` em sequência (para no primeiro erro). `show` abre a saída inteira num modal;
         `on_fail` roda se algum comando falhar (ex.: desfazer a edição do goals.md que o gate não registrou)."""
-        self.run_worker(self._exec(cmds, render, after, show, self.face, on_fail), exclusive=False)
+        self.run_worker(self._exec(cmds, render, after, show, self.face, on_fail, env_extra), exclusive=False)
 
     async def _exec(self, cmds: list[list[str]], render: bool, after, show: str | None = None, face: int = 0,
-                    on_fail: Callable[[], None] | None = None) -> None:
+                    on_fail: Callable[[], None] | None = None, env_extra: dict | None = None) -> None:
         async with self._lock:
             ok = True
             outs: list[str] = []
@@ -1187,7 +1188,7 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
             try:
                 for args in cmds:
                     self.log_line("$ " + bridge.display(args), "cyan")
-                    res = await asyncio.to_thread(bridge.run_brain, self.inst, args)
+                    res = await asyncio.to_thread(bridge.run_brain, self.inst, args, env_extra=env_extra)
                     lines = (res.out.splitlines() if res.out else [])
                     outs.append(res.out or res.err)
                     for ln in lines[:40]:
@@ -1269,7 +1270,9 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
                 return
             if spec.intercept and spec.intercept(vals):
                 return
-            self.run_cmds(spec.build(vals), render=spec.render, after=spec.after, show=spec.show, on_fail=spec.on_fail)
+            extra = spec.env_of(vals) if spec.env_of else None
+            self.run_cmds(spec.build(vals), render=spec.render, after=spec.after, show=spec.show,
+                          on_fail=spec.on_fail, env_extra=extra)
         self.push_screen(FormModal(spec), done)
 
     # ── formulários: a especificação mora em brainlib/forms.py (a MESMA do painel) ──────────────────────────
@@ -1348,7 +1351,8 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
                   for f in fm.fields if f.auto != "surface"]
         self.form(FormSpec(forms.title(form_id, ctx), fields, build, sub=forms.sub(form_id, ctx), gate=fm.gate, extra=extra,
                            on_cancel=on_cancel, on_fail=on_fail, after=after, render=render, show=show, intercept=intercept,
-                           help=help, help_title=help_title))
+                           help=help, help_title=help_title,
+                           env_of=lambda v, fid=form_id: forms.secret_env(fid, v, ctx, m, surface="tui")))
 
     def toggle_zoom(self) -> None:
         self.zoom = not self.zoom

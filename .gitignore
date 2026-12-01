@@ -4,6 +4,7 @@
 # ═══ Config e estado da INSTÂNCIA (nunca commitados) ═══
 .env
 config/.env
+config/hindsight.env
 config/brain.toml
 config/watch.toml
 config/.state.json

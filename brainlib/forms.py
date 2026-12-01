@@ -615,7 +615,7 @@ def _forms() -> list[Form]:
                 "<provedor>`. Trocou embeddings? vetores "
                 "antigos ficam incompatíveis — brain memory rebuild. Depois recrie o container (modo full inclui o "
                 "override): docker compose -f services/compose.yaml -f services/compose.full.yaml "
-                "--env-file config/.env up -d — no embed, sem o segundo -f. No full, trocar embeddings (local ↔ nuvem) "
+                "--env-file config/hindsight.env up -d — no embed, sem o segundo -f. No full, trocar embeddings (local ↔ nuvem) "
                 "exige o rebuild e repaga a extração; o LLM é sempre de nuvem (embeddings local e decisor local "
                 "/v1/systemone não mandam texto para fora).",
              where="tui",
@@ -1362,6 +1362,8 @@ def _arg(f: F, val: str) -> list[str]:
         return ["--set", f"{f.set}={val}"]
     if f.many:
         return [t for p in val.split(",") if p.strip() for t in (f.arg, p.strip())]
+    if f.secret and f.arg:
+        return [f.arg, "***"]          # o valor real vai por ambiente, nunca no argv
     return [f.arg, val] if f.arg else []
 
 
@@ -1444,6 +1446,26 @@ def sub(form_id: str, ctx: dict | None = None) -> str:
 
 def _fmt(s: str, ctx: dict) -> str:
     return re.sub(r"\{(\w+)\}", lambda g: "" if ctx.get(g.group(1)) is None else str(ctx.get(g.group(1))), s)
+
+
+_SECRET_ENV = {"--key": "BRAIN_KEY", "--emb-key": "BRAIN_EMB_KEY", "--reranker-key": "BRAIN_RERANKER_KEY"}
+
+
+def secret_env(form_id: str, raw: dict, ctx: dict | None = None, m: dict | None = None,
+               surface: str = "") -> dict[str, str]:
+    """Chaves digitadas no formulário, para o processo filho — fora do argv."""
+    form, ctx, m = FORMS[form_id], ctx or {}, m or {}
+    clean = _clean(form, raw, surface)
+    hid = hidden(form, clean, ctx, m)
+    out: dict[str, str] = {}
+    for f in form.fields:
+        if not f.secret or not f.arg or f.id in hid:
+            continue
+        val = str(clean.get(f.id) or "")
+        env_name = _SECRET_ENV.get(f.arg)
+        if val and env_name:
+            out[env_name] = val
+    return out
 
 
 def secret_flags() -> frozenset[str]:
