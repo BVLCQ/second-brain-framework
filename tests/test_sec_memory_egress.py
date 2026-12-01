@@ -73,11 +73,16 @@ class OwnerGateAndEndpointTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             b = _brain(Path(td))
             before = _env_text(b)
-            for url in ("http://exemplo.invalid/v1", "https://user:segredo@api.fireworks.ai/inference/v1",
+            for url in ("http://exemplo.invalid/v1",
+                        "https://user:segredo@api.fireworks.ai/inference/v1",
                         "https://evil.example/v1"):
                 with self.assertRaises(util.BrainError) as cm:
                     providers.set_slot(b, "llm", "fireworks", key=SECRET, base_url=url)
                 self.assertEqual(cm.exception.code, 4)
+            with self.assertRaises(util.BrainError) as cm:
+                providers.set_slot(b, "llm", "custom", model="m", key=SECRET, base_url="http://10.1.1.1/v1")
+            self.assertEqual(cm.exception.code, 4)
+            providers.set_slot(b, "embeddings", "local")  # http em host.docker.internal continua valendo
             self.assertEqual(_env_text(b), before)
             # o dono no terminal ainda grava o provedor oficial
             res = providers.set_slot(b, "llm", "anthropic", key=SECRET)

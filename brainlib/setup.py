@@ -1077,7 +1077,7 @@ def _auth_claude_token(brain, ui) -> bool:
         return False
     from . import providers as prov
     prov.write_memory_env(brain.inst, {"HINDSIGHT_API_LLM_API_KEY": m.group(0)})
-    ui.say("✓ token gravado (HINDSIGHT_API_LLM_API_KEY, 0600) — nunca volta para a tela")
+    ui.say("✓ token gravado em config/hindsight.env (HINDSIGHT_API_LLM_API_KEY, 0600) — nunca volta para a tela")
     from . import memory
     _full = " -f services/compose.full.yaml" if memory.mode(brain.inst.cfg["memory"]) == "full" else ""
     ui.say(f"  para valer no servidor: docker compose -f services/compose.yaml{_full} "
