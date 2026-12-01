@@ -248,7 +248,7 @@ class FrameworkProposalBindTests(unittest.TestCase):
         (self.b.inst.config_dir / ".env").write_text("GITHUB_TOKEN=fake-token-teste\n", encoding="utf-8")
         calls = []
         orig = feedback.create_issue
-        feedback.create_issue = lambda *a, **k: calls.append(1) or {"number": 3, "url": "https://github.com/o/r/issues/3"}
+        feedback.create_issue = lambda *a, **k: calls.append(1) or {"number": 3, "url": "https://github.com/BVLCQ/second-brain-framework/issues/3"}
         try:
             sha = feedback.proposal_text_sha(self.TITLE, self.BODY)
             fid, warn = feedback.from_proposal(self.b, pid, text_sha=sha)

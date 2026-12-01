@@ -1193,7 +1193,8 @@ V.health = () => {
   const rows = (M.health || []).map((c, i) => {
     const act = c.level === "ok" ? null : healthAction(c);
     const btn = act ? ' <button type="button" class="btn tiny hact" data-hact="' + i + '" data-hmode="' + esc(act.mode) + '" data-hpage="' + esc(act.page || "") + '" data-hkind="' + esc(act.kind || "") + '">' + esc(act.label) + "</button>" : "";
-    return '<li class="health-row ' + c.level + '" data-sel="health:' + i + '"><span class="hicon">' + ({ok: "✓", warn: "⚠", error: "✗"}[c.level] || "·") +
+    const level = (c.level === "ok" || c.level === "warn" || c.level === "error") ? c.level : "warn";
+    return '<li class="health-row ' + level + '" data-sel="health:' + i + '"><span class="hicon">' + ({ok: "✓", warn: "⚠", error: "✗"}[level]) +
       '</span> <span><b>' + esc(c.title) + "</b> — " + esc(healthCause(c)) + "</span>" + btn + "</li>";
   }).join("");
   return '<div class="pagehead"><div><h1>Saúde</h1><p class="sub">O que está em ordem e o que dá para resolver daqui.</p></div></div>' +

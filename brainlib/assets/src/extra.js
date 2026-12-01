@@ -2745,22 +2745,16 @@ async function scheduleNightly(){
     toast("Não consegui agendar a rotina diária.");
   }
 }
-function healthCmd(body){
-  const kind = (body && body.kind) || "";
-  const known = {fts_stale: 1, views_stale: 1, memory_unsynced: 1, orphan_bridge_pid: 1};
-  const cmd = ["brain", "doctor"];
-  if (body && body.action === "recheck") return cmd.concat(["--online"]).join(" ");
-  if (known[kind]) return cmd.concat(["--fix", "--apply", "--kind", kind]).join(" ");
-  if (!kind) return cmd.concat(["--fix", "--apply"]).join(" ");
-  return "";
-}
 async function healthRepair(body, okText){
   body = body || {};
   if (body.action === "schedule") { scheduleNightly(); return; }
-  const cmd = healthCmd(body);
   const label = body.action === "recheck" ? "Ver saúde" : "Reparar";
-  if (!cmd) {
-    actPush({text: label, ok: false, cause: "Esse aviso não tem reparo automático."});
+  if (body.action === "recheck") {
+    if (!LIVE) {
+      actPush({text: label, ok: false, cause: "O aplicativo Brain não está aberto."});
+      return;
+    }
+    runCommand(["brain", "doctor", "--online"].join(" "));
     return;
   }
   if (!LIVE) {
@@ -2768,7 +2762,28 @@ async function healthRepair(body, okText){
     toast("Abra o aplicativo Brain para continuar.");
     return;
   }
-  runCommand(cmd);
+  const known = {fts_stale: 1, views_stale: 1, memory_unsynced: 1, orphan_bridge_pid: 1};
+  const kind = body.kind || "";
+  if (kind && !known[kind]) {
+    actPush({text: label, ok: false, cause: "Esse aviso não tem reparo automático."});
+    return;
+  }
+  try {
+    const j = await api("/api/health/fix", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(kind ? {kind: kind} : {})});
+    if (!j || !j.ok) {
+      actPush({text: label, ok: false, cause: (j && j.error) || "Não consegui reparar agora."});
+      toast("Não consegui reparar.");
+      return;
+    }
+    if (j.health && window.BRAIN && window.BRAIN.M) window.BRAIN.M.health = j.health;
+    actPush({text: okText || "Reparei o que era seguro", ok: true});
+    toast(okText || "Pronto.");
+    if (window.BRAIN && window.BRAIN.route && String(location.hash).indexOf("saude") >= 0) window.BRAIN.route();
+  } catch (e) {
+    actPush({text: label, ok: false, cause: "A ponte local não respondeu."});
+    toast("Não consegui falar com o Brain.");
+  }
 }
 function healthFix(fix){
   if (!fix) return;
