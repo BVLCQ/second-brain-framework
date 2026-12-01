@@ -30,8 +30,8 @@
   <main class="col">
     <div class="toprow">
       <button class="iconbtn" id="burger" title="menu (mostra a barra lateral)">≡</button>
-      <button class="clidot" id="clidot" title="ponte CLI — clique para abrir/fechar o console (`)">
-        <span class="cdot"></span><small>CLI</small><span class="conbadge" id="conbadge" title="linhas novas no console"></span>
+      <button class="clidot" id="clidot" title="atividade — clique ou ` para abrir">
+        <span class="cdot"></span><small>atividade</small><span class="conbadge" id="conbadge" title="atividade nova"></span>
       </button>
     </div>
     <div class="content" id="view"></div></main>
@@ -39,7 +39,7 @@
 
 <div class="pal-back" id="palback">
   <div class="palette" role="dialog" aria-label="Paleta de comandos">
-    <div class="pin"><input id="palq" placeholder="Buscar ou rodar: tente  TASK, foco, aprovar, ou digite  brain …" autocomplete="off" spellcheck="false"><span class="hint">↑↓ · ↵</span></div>
+    <div class="pin"><input id="palq" placeholder="Buscar ou rodar: tente  TASK, foco, aprovar" autocomplete="off" spellcheck="false"><span class="hint">↑↓ · ↵</span></div>
     <div class="pal-list" id="pallist"></div>
     <div class="pal-confirm" id="palconfirm">
       <div class="cline" id="palcmd"></div>
@@ -52,9 +52,10 @@
   </div>
 </div>
 
-<div class="console" id="console">
-  <header><span class="dot"></span> console <span class="muted small" id="conmode"></span><button class="x" id="conx" title="fechar">×</button></header>
-  <pre id="conout"></pre>
+<div class="console" id="console" role="dialog" aria-label="Atividade">
+  <header><span class="dot"></span> Atividade <span class="muted small" id="conmode"></span><button class="x" id="conx" title="fechar">×</button></header>
+  <div class="act-list" id="actlist"><p class="act-empty">Nada ainda. O que você, o agente ou a rotina diária fizerem aparece aqui.</p></div>
+  <pre id="conout" hidden></pre>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -68,7 +69,7 @@
       <span class="note-s" id="newshow"></span>
       <span class="spacer"></span>
       <span class="news-fb" id="newsfb" aria-live="polite"></span>
-      <button type="button" class="btn primary" id="newsact" data-brain-update="1" hidden><span class="only-live">Atualizar agora</span><span class="only-portrait">Copiar comando</span></button>
+      <button type="button" class="btn primary" id="newsact" data-brain-update="1" hidden><span class="only-live">Atualizar agora</span><span class="only-portrait">Abrir o Brain</span></button>
       <button type="button" class="btn tiny" id="newschangelog" hidden>ver changelog</button>
       <button class="btn ghost" id="newsclose">fechar</button>
     </div>

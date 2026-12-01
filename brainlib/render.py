@@ -94,7 +94,9 @@ def view_model(brain) -> dict:
     m = model.build(brain)
     from . import onboard
     m["onboarding"] = {"needed": onboard.needed(brain)}          # F8: primeira vez abre o wizard na própria página
-    m["health"] = [{**c, "fix": doctor.fix_for(c)} for c in doctor.checks(brain)]
+    m["health"] = [{**c, "fix": doctor.fix_for(c), "cause": doctor.plain_cause(c)} for c in doctor.checks(brain)]
+    from . import activity as _activity
+    m["activity"] = _activity.recent(brain)
     from . import services as _services
     m["services"] = _services.read_status(brain.inst)
     m["freshness"] = doctor.freshness(brain)

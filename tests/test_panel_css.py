@@ -180,9 +180,21 @@ class PanelCssTests(unittest.TestCase):
         """#48: seletores preparatórios de h2 preservam escopo sem alterar visual."""
         self.assertIn(".panel > h2:first-child{margin-top:0}", self.css)
         self.assertNotIn(".panel h2:first-child{margin-top:0}", self.css)
-        self.assertIn(".col h2, .col h3{", self.css)
-        self.assertIn(".pf-col.lat h2, .pf-col.lat h3{color:var(--muted)}", self.css)
+        self.assertIn(".col > h2, .col > h3{", self.css)
+        self.assertNotIn(".col h2, .col h3{", self.css)
+        self.assertIn(".pf-col.lat > h2, .pf-col.lat > h3{color:var(--muted)}", self.css)
         self.assertIn(".wday h2, .wday h3{", self.css)
+
+    def test_col_card_title_is_not_a_column_head(self):
+        """#256: `.col h3` sem o combinador `>` alcança o título do cartão."""
+        bare = re.sub(r"/\*.*?\*/", "", self.css, flags=re.S)
+        naked = re.findall(r"\.col(?!\s*>)\s+h3", bare)
+        self.assertEqual(naked, [], "seletor .col h3 sem >: " + ", ".join(naked))
+        title = _extract_rule(self.css, r"\.card-title")
+        self.assertIn("font-size:14px", title)
+        self.assertIn("font-weight:600", title)
+        self.assertIn("color:var(--ink)", title)
+        self.assertIn("text-transform:none", title)
 
     def test_built_html_assets_match_build_assets(self):
         """dashboard.html e portfolio.html estão sincronizados com dashboard.css via build_assets.py."""

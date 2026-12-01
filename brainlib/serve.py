@@ -773,6 +773,41 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._json(200, {"ok": True, "app": app})
 
+
+    def _health_fix_post(self) -> None:
+        """Aplica uma correção já planejada pelo doctor, ou agenda a rotina. Não abre a allowlist de comandos."""
+        if util.is_nightly():
+            self._deny(403, "a rotina diária não aplica correção")
+            return
+        req = self._read_json_body()
+        if req is None:
+            return
+        from . import doctor
+        brain = self._brain()
+        action = str(req.get("action") or "")
+        kind = str(req.get("kind") or "")
+        try:
+            if action == "schedule":
+                import argparse
+                from . import runner
+                runner.schedule_cli(argparse.Namespace(action="install", time="05:00"), brain)
+                self._json(200, {"ok": True, "scheduled": True, "health": doctor.health_rows(brain)})
+                return
+            if action == "recheck":
+                self._json(200, {"ok": True, "health": doctor.health_rows(brain, online=True)})
+                return
+            plan = doctor.plan_fix(brain)
+            if kind:
+                if kind not in doctor.AUTO_FIXABLE:
+                    self._json(400, {"ok": False, "error": "esse aviso não tem reparo automático"})
+                    return
+                plan = {**plan, "actions": [a for a in plan.get("actions", []) if a.get("kind") == kind]}
+            applied = doctor.apply_fix(brain, plan)
+            self._json(200, {"ok": True, "applied": applied.get("actions", []),
+                             "health": doctor.health_rows(brain)})
+        except util.BrainError as e:
+            self._json(400, {"ok": False, "error": doctor.plain_cause({"title": "", "detail": str(e)})})
+
     def do_POST(self):                                  # noqa: N802
         try:
             if not self._guard():
@@ -795,6 +830,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/open":
                 self._open_post()
+                return
+            if path == "/api/health/fix":
+                self._health_fix_post()
                 return
             if path != "/api/cmd":
                 self._deny(404, "rota desconhecida")

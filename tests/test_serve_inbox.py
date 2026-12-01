@@ -590,7 +590,7 @@ class PanelDragDropAssetsTests(unittest.TestCase):
         self.assertIn("webkitGetAsEntry", extra)
         self.assertIn(".DS_Store", extra)
         self.assertIn(".keep.md", extra)
-        self.assertIn("Ponte CLI inativa — rode ./brain serve para arrastar arquivos para o painel, ou salve direto em vault/RAW/inbox/.", extra)
+        self.assertIn("O aplicativo Brain não está aberto. Abra o Brain para arrastar arquivos, ou salve direto na inbox.", extra)
         # mover de verdade: busca no disco (byte a byte) + escolha de duplicatas + pastas concedidas
         self.assertIn("showDirectoryPicker", extra)
         self.assertIn("queryPermission", extra)

@@ -625,11 +625,11 @@ em outros agentes, o texto é entendido do mesmo jeito.)
   se a ideia partiu do agente, ele mostra o texto antes e espera o "ok".
 - **Por trás:** `feedback add` → issue no GitHub (`GITHUB_TOKEN` em `config/.env`). Sem token ou
   offline fica `pendente` — `brain feedback list` mostra a fila, `push` tenta de novo.
-- **Token (uma vez, no `./brain setup`, passo Portas — ou `./brain setup --only portas`):** token fine-grained em
-  github.com/settings/personal-access-tokens/new, dono do repo do framework, só esse repo, **Issues: Read and write**.
-  Quem não é colaborador do repo usa um token clássico com `public_repo` (o wizard do onboarding já abre a página com o
-  escopo marcado: `github.com/settings/tokens/new?scopes=public_repo&description=…`) e pode escolher **No expiration** —
-  o token só abre e lê issues em repos públicos. O wizard pede o valor mascarado (nunca no
+- **Token (uma vez, no `./brain setup`, passo Portas — ou `./brain setup --only portas`):** o caminho recomendado é um
+  token fine-grained em github.com/settings/personal-access-tokens/new, só no repo do framework, **Issues: Read and write**,
+  com validade de **90 dias**. Quem não colabora no repo pode abrir a issue no navegador, sem guardar token. O token
+  clássico com `public_repo` é um recurso extra, também com validade de 90 dias: ele pode escrever código em todos os
+  repositórios públicos em que a conta pode enviar alterações. O wizard pede o valor mascarado (nunca no
   chat), valida (`GET /user`), confere que o repo está visível e com Issues ligadas, e grava em `config/.env`.
   O `brain doctor` avisa quando há sugestão na fila e falta o token.
 - O issue é público: a porta recusa texto com seu nome, e-mail ou caminhos da máquina, e não publica

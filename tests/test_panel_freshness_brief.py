@@ -429,7 +429,7 @@ console.log(JSON.stringify({
         self.assertIn("Última atualização há 3 dias — &#39;não consta&#39; pode ser falso negativo.", res["html3d"])
         self.assertIn('data-brain-update="1"', res["html3d"])
         self.assertIn('<span class="only-live">Atualizar agora</span>', res["html3d"])
-        self.assertIn('<span class="only-portrait">Copiar comando</span>', res["html3d"])
+        self.assertIn('<span class="only-portrait">Abrir o Brain</span>', res["html3d"])
         self.assertIn('id="fresh-health-btn"', res["html3d"])
         self.assertIn('id="fresh-dismiss-btn"', res["html3d"])
 
