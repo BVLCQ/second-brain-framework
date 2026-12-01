@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 os.environ.setdefault("BRAIN_NOW", "2026-10-09T10:00:00-03:00")
 
-from brainlib import rawsort, repos, watch  # noqa: E402
+from brainlib import rawsort, repos, util, watch  # noqa: E402
 from test_brain import _brain  # noqa: E402
 
 RECENT = "2026-10-08T12:00:00-03:00"
@@ -109,7 +109,12 @@ class ReposTest(unittest.TestCase):
         commit(nested, "x.txt", "lib inicial")
         self.assertEqual([p.relative_to(self.github).as_posix() for p in repos.discover(self.github)], ["app", "org/lib"])
         self.assertEqual({x["repo"] for x in repos.pull(self.brain, "github-repos")["repos"]}, {"app", "org/lib"})
-        watch.edit(self.brain.inst, "github-repos", {"path": str(self.tmp / "nada")})
+        missing = self.tmp / "nada"
+        with self.assertRaises(util.BrainError):
+            watch.edit(self.brain.inst, "github-repos", {"path": str(missing)})
+        # arquivo à mão, sem o guard da gravação: o pull ainda registra a pasta que não existe
+        raw = watch.path(self.brain.inst).read_text(encoding="utf-8")
+        watch.path(self.brain.inst).write_text(raw.replace(str(self.github), str(missing)), encoding="utf-8")
         r = repos.pull(self.brain, "github-repos")
         self.assertTrue(r["failed"])
         self.assertEqual(self.brain.state.connectors["github-repos"].consecutive_failures, 1)

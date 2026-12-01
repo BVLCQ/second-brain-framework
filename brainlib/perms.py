@@ -73,7 +73,9 @@ def extra_directories(inst) -> list[str]:
         from . import watch
         for src in watch.list_sources(inst):
             if src.get("kind") == "github" and src.get("path"):
-                dirs.append(Path(os.path.expanduser(str(src["path"]))))
+                ok = watch.github_scope_path(inst, str(src["path"]))
+                if ok is not None:                 # só work tree git dentro das raízes permitidas (#237)
+                    dirs.append(ok)
     except (util.BrainError, OSError):   # sem watch.toml (instância nova): só a raiz
         pass
     seen: list[Path] = []

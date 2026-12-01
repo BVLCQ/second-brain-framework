@@ -440,6 +440,7 @@ def cmd_proposal(args, b: Brain) -> None:
         if args.rcmd == "accept":
             quote, _ = gates.verify_approval(args.quote, what=f"proposal accept {args.id}")
         else:
+            gates.require_owner_present(f"proposal reject {args.id}")
             quote = (args.quote or "").strip()
             if not quote:
                 raise util.BrainError(f"proposal reject {args.id}: --quote vazio — informe o motivo", code=4)
@@ -727,6 +728,7 @@ def _append_plan_log(inst, line: str) -> None:
 
 
 def cmd_progress(args, b: Brain) -> None:
+    gates.require_owner_present(f"progress {args.node}")
     ev = b.record_one({"type": "progress.declared", "id": args.node, "by": "owner",
                        "data": {"pct": args.pct, "note": args.note}})
     _out(args, ev, f"✓ {args.node} progresso declarado: {args.pct}%")
@@ -751,12 +753,22 @@ def cmd_add(args, b: Brain) -> None:
         # gravado como edição do dono
         raise util.BrainError("add: deliverable.updated não entra por lote — use `brain plan deliverable` "
                               "(atualiza o goals.md e o ledger juntos); nada gravado", code=4)
-    gates = sorted({x.get("type") for x in items} & schema.OWNER_ONLY)
-    if gates:
+    gates_hit = sorted({x.get("type") for x in items} & schema.OWNER_ONLY)
+    if gates_hit:
         # aprovação/gate tem porta própria (outbox approve, focus approve, plan log, opportunity promote…), que
         # confere a fala literal do dono; pelo lote o agente forjaria um "by": "owner"
-        raise util.BrainError(f"add: {', '.join(gates)} não entra por lote — use o comando da porta; nada gravado",
+        raise util.BrainError(f"add: {', '.join(gates_hit)} não entra por lote — use o comando da porta; nada gravado",
                               code=4)
+    if util.is_agent() or util.is_nightly():
+        # feedback.pushed/retracted/withdrawn/failed/synced não estão em OWNER_ONLY; by=owner/system no lote
+        # forjaria publicação ou retratação (#224).
+        forged = sorted({x.get("type") for x in items
+                         if str(x.get("type") or "").startswith("feedback.")
+                         and x.get("by") in ("owner", "system")})
+        if forged:
+            raise util.BrainError(
+                f"add: {', '.join(forged)} com by do dono ou do sistema não entra por lote neste processo — nada gravado",
+                code=4)
     for it in items:
         schema.require_due_decision({"by": "agent", **{k: v for k, v in it.items() if v not in (None, "")}})
         dupes.require_checked(it, b.state)
@@ -1043,8 +1055,7 @@ def cmd_agent(args, b) -> None:
         _out(args, res, f"{'✓ gravado' if res['changed'] else '= já em dia'}: .claude/settings.local.json — "
              f"{res['allow']} MCP liberadas · {res['directories']} pastas (sessões novas do Claude Code leem na abertura)")
         return
-    if util.is_nightly():
-        raise util.BrainError("agent allow: proibido no noturno — liberar permissão é decisão do dono, presente", code=4)
+    gates.require_owner_present("agent allow")
     rule, existed = config.add_allow(b.inst, args.rule, args.scope)
     perms.try_sync(config.load(b.inst.root))   # a regra vale também no chat: um "liberar sempre" só
     table = config.ALLOW_SCOPES[args.scope]
