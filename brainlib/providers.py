@@ -1,10 +1,11 @@
 """Provedores da memória — LLM · embeddings · reranker.
 
 Escolha do dono, gravada em três lugares coerentes:
-  • config/.env  — o segredo e a "wire" (HINDSIGHT_API_*) que o compose lê (nunca volta em output);
+  • config/hindsight.env — só HINDSIGHT_API_* (o compose injeta este arquivo; GOOGLE_* e
+                   GITHUB_TOKEN ficam no config/.env, que o container não lê);
   • [memory]     — a ESCOLHA (provedor/modelo) para status, painel e doctor: llm_provider,
                    embeddings_provider, reranker_provider… nunca chave;
-  • compose      — sobe com --env-file config/.env; a base interpola ${VAR:-default}.
+  • compose      — env_file aponta para config/hindsight.env; a base interpola ${VAR:-default}.
 
 Curadoria: poucos provedores testáveis por slot + `custom` via base_url compatível.
 `jina-mlx` fica fora do menu — benchmark 2026-11-07 reprovou no gate de latência (§4.2 do
@@ -13,11 +14,15 @@ o wizard diz isso na tela e o doctor narra enquanto ativos.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
+import os
 import subprocess
 import time
+import urllib.parse
+from pathlib import Path
 
-from . import config, util
+from . import config, gates, util
 
 SLOTS = ("llm", "embeddings", "reranker", "decision")
 
@@ -530,6 +535,17 @@ def key_present(slot: str, provider: str, env: dict, mem: dict) -> bool:
         return decision_key_ready(provider, env, mem)
     if not env.get(p["key_env"]):
         return False
+    bound = mem.get(f"{slot}_key_provider") or ""
+    if bound and bound != provider:
+        return False
+    bound_host = _url_host(mem.get(f"{slot}_key_base_url") or "")
+    if bound_host:
+        if slot == "llm":
+            cur = _url_host(env.get("HINDSIGHT_API_LLM_BASE_URL", "") or p.get("base_url", ""))
+        else:
+            cur = _url_host(mem.get(f"{slot}_base_url") or p.get("base_url", ""))
+        if cur and cur != bound_host:
+            return False
     return (mem.get(f"{slot}_provider") or "") in ("", provider)
 
 
@@ -763,10 +779,273 @@ def _decision_keys(brain, provider: str, p: dict, key: str | None, mem: dict, cu
         unset_env[:] = [x for x in unset_env if x != DECISION_WIRE_KEY]
 
 
+# Hosts oficiais. Endereço fora da lista (proxy) só entra com o aceite literal do dono
+# ou no terminal do dono — o painel não reescreve o destino da chave sozinho.
+_CLOUD_HOSTS: dict[str, dict[str, set[str]]] = {
+    "llm": {
+        "anthropic": {"api.anthropic.com"},
+        "openai": {"api.openai.com"},
+        "fireworks": {"api.fireworks.ai"},
+        "zai": {"api.z.ai"},
+        "gemini": {"generativelanguage.googleapis.com"},
+        "minimax": {"api.minimax.io", "api.minimaxi.com"},
+    },
+    "embeddings": {
+        "fireworks": {"api.fireworks.ai"},
+        "openai": {"api.openai.com"},
+        "cohere": {"api.cohere.ai", "api.cohere.com"},
+    },
+    "reranker": {
+        "fireworks": {"api.fireworks.ai"},
+        "cohere": {"api.cohere.ai", "api.cohere.com"},
+        "zeroentropy": {"api.zeroentropy.dev"},
+        "openrouter": {"openrouter.ai"},
+    },
+}
+_RFC1918 = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+
+
+def hindsight_env_path(inst) -> Path:
+    """Arquivo que o container de memória lê — só HINDSIGHT_API_*, nunca o config/.env inteiro."""
+    return Path(inst.config_dir) / "hindsight.env"
+
+
+def compose_env_file(inst) -> Path | None:
+    """O que o `docker compose --env-file` interpola. Copia HINDSIGHT_API_* antigos para o arquivo da memória."""
+    hs = hindsight_env_path(inst)
+    if inst.env_file.is_file() and any(k.startswith("HINDSIGHT_API_") for k in _read_env_lines(inst.env_file)):
+        _write_hindsight_env(inst, {}, [])
+    if hs.is_file():
+        return hs
+    return inst.env_file if inst.env_file.is_file() else None
+
+
+def _read_env_lines(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not path.is_file():
+        return out
+    for line in path.read_text(encoding="utf-8").splitlines():
+        raw = line.strip()
+        if not raw or raw.startswith("#") or "=" not in raw:
+            continue
+        k, _, v = raw.partition("=")
+        ks = k.strip()
+        if ks and not ks.startswith("#"):
+            out[ks] = v.strip().strip('"').strip("'")
+    return out
+
+
+def write_memory_env(inst, updates: dict[str, str], *, unset: list[str] | tuple[str, ...] = ()) -> list[str]:
+    """HINDSIGHT_API_* vai só para config/hindsight.env (0600). O resto fica no config/.env.
+    GOOGLE_* e GITHUB_TOKEN nunca entram no arquivo que o container lê."""
+    from .setup import set_env
+    hs_upd: dict[str, str] = {}
+    other: dict[str, str] = {}
+    for k, v in updates.items():
+        if k.startswith("GOOGLE_") or k == "GITHUB_TOKEN" or k.startswith("GITHUB_"):
+            raise util.BrainError(
+                "a memória não grava token do Google nem do GitHub — esses ficam só no config/.env da máquina",
+                code=4)
+        if k.startswith("HINDSIGHT_API_"):
+            hs_upd[k] = v
+        else:
+            other[k] = v
+    hs_unset = [k for k in unset if str(k).startswith("HINDSIGHT_API_")]
+    other_unset = [k for k in unset if k not in hs_unset]
+    changed: list[str] = []
+    if hs_upd or hs_unset:
+        changed.extend(_write_hindsight_env(inst, hs_upd, hs_unset))
+    if other or other_unset:
+        changed.extend(set_env(inst, other, unset=other_unset))
+    return changed
+
+
+def _write_hindsight_env(inst, updates: dict[str, str], unset: list[str]) -> list[str]:
+    from .setup import set_env
+    path = hindsight_env_path(inst)
+    before = _read_env_lines(path) if path.exists() else {}
+    current = dict(before)
+    # Chave que ainda está no config/.env (instância de antes) entra aqui antes de sair de lá.
+    # O que este arquivo já tem vence — não se sobrescreve com a cópia antiga.
+    for k, v in _read_env_lines(inst.env_file).items():
+        if k.startswith("HINDSIGHT_API_") and k not in current and k not in set(unset):
+            current[k] = v
+            before.setdefault(k, v)
+    for k, v in list(updates.items()):
+        if v is None or str(v) == "":
+            continue
+        sv = str(v)
+        if any(c in k for c in ("\n", "\r", "\x00")) or any(c in sv for c in ("\n", "\r", "\x00")):
+            raise util.BrainError(f"config/hindsight.env: valor inválido para {k!r}", code=4)
+    for k in unset:
+        current.pop(k, None)
+    for k, v in updates.items():
+        if v is None or str(v) == "":
+            current.pop(k, None)
+        else:
+            current[k] = str(v)
+    lines = [f"{k}={current[k]}" for k in sorted(current)]
+    text = ("\n".join(lines) + "\n") if lines else ""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    util.atomic_write(path, text)
+    os.chmod(path, 0o600)
+    drop = [k for k in _read_env_lines(inst.env_file) if k.startswith("HINDSIGHT_API_")]
+    if drop:
+        set_env(inst, {}, unset=drop)
+    changed = [k for k, v in updates.items() if v not in (None, "") and before.get(k) != str(v)]
+    changed += [k for k in unset if k in before or k in _read_env_lines(inst.env_file)]
+    return changed
+
+
+def resolve_cli_secret(value: str | None, env_name: str) -> str | None:
+    """Lê a chave dentro deste processo. --key do dono continua valendo.
+
+    A TUI não põe o segredo no argv do filho: manda BRAIN_KEY (ou _FILE, 0600).
+    Depois de ler, a variável sai do ambiente para não seguir num docker/compose.
+    """
+    if isinstance(value, str) and value.strip() and value.strip() != "***":
+        os.environ.pop(env_name, None)
+        os.environ.pop(f"{env_name}_FILE", None)
+        return value.strip()
+    file_var = os.environ.pop(f"{env_name}_FILE", "").strip()
+    if file_var:
+        fp = Path(file_var)
+        try:
+            mode = fp.stat().st_mode & 0o777
+            raw = fp.read_text(encoding="utf-8")
+        except OSError as e:
+            raise util.BrainError(f"não li a chave em {env_name}_FILE", code=4) from e
+        if mode & 0o077:
+            raise util.BrainError(
+                f"o arquivo da chave ({env_name}_FILE) precisa ser 0600 — está {mode:o}", code=4)
+        return raw.strip() or None
+    got = (os.environ.pop(env_name, "") or "").strip()
+    return got or None
+
+
+def _url_host(url: str) -> str:
+    if not url:
+        return ""
+    try:
+        return (urllib.parse.urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def _is_loopback(host: str) -> bool:
+    if host in ("localhost",):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_rfc1918(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(ip in net for net in _RFC1918)
+
+
+def _local_http_host(host: str) -> bool:
+    return _is_loopback(host) or host == "host.docker.internal" or _is_rfc1918(host)
+
+
+def _allowed_hosts(slot: str, provider: str) -> set[str]:
+    hosts = set((_CLOUD_HOSTS.get(slot) or {}).get(provider) or ())
+    reg = (PROVIDERS.get(slot) or {}).get(provider) or {}
+    host = _url_host(reg.get("base_url", ""))
+    if host:
+        hosts.add(host)
+    return hosts
+
+
+def _check_base_url(url: str, *, slot: str, provider: str) -> None:
+    """https; http só em local/custom para loopback ou host.docker.internal. Sem usuário na URL."""
+    url = (url or "").strip()
+    if not url:
+        return
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError as e:
+        raise util.BrainError("base_url inválida", code=4) from e
+    if parsed.username or parsed.password or (parsed.netloc and "@" in parsed.netloc):
+        raise util.BrainError("base_url não pode levar usuário ou senha no endereço", code=4)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if parsed.scheme not in ("https", "http") or not host:
+        raise util.BrainError("base_url precisa ser https (http só em máquina local)", code=4)
+    if parsed.scheme == "http" and not (provider in ("local", "custom") and _local_http_host(host)):
+        raise util.BrainError(
+            "base_url http só vale para provedor local ou custom em loopback, host.docker.internal ou rede privada",
+            code=4)
+
+
+def _stored_base(slot: str, mem: dict, env: dict) -> str:
+    if slot == "llm":
+        return env.get("HINDSIGHT_API_LLM_BASE_URL", "")
+    if slot == "embeddings":
+        return str(mem.get("embeddings_base_url") or "") or env.get("HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL", "")
+    if slot == "reranker":
+        return str(mem.get("reranker_base_url") or "")
+    return ""
+
+
+def _guard_slot_endpoint(slot: str, provider: str, p: dict, base_url: str, key, mem: dict, env: dict,
+                         *, approval: str | None, terminal: bool) -> None:
+    """Recusa esquema ruim, host fora da lista e troca de host sem chave nova."""
+    if slot == "decision":
+        if provider == "local" and base_url:
+            _check_base_url(base_url, slot=slot, provider="local")
+        return
+    eff = base_url or p.get("base_url", "")
+    _check_base_url(eff, slot=slot, provider=provider)
+    _check_base_url(base_url, slot=slot, provider=provider)
+    prev = mem.get(f"{slot}_provider") or ""
+    new_key = bool(str(key or "").strip())
+    kenv = p.get("key_env") or ("HINDSIGHT_API_LLM_API_KEY" if slot == "llm" else "")
+    official = set(_allowed_hosts(slot, provider))
+    reg_h = _url_host(p.get("base_url") or "")
+    if reg_h:
+        official.add(reg_h)
+    stored_h = _url_host(_stored_base(slot, mem, env))
+    if prev == provider and base_url:
+        old_h = stored_h or _url_host((PROVIDERS[slot].get(prev) or {}).get("base_url", ""))
+        new_h = _url_host(base_url)
+        # Voltar ao host oficial não pede chave. Ir para um host que não é o do provedor pede.
+        if (old_h and new_h and old_h != new_h and new_h not in official
+                and not new_key and kenv and env.get(kenv)):
+            raise util.BrainError(
+                "trocar o endereço exige colar a chave de novo — a anterior não vai para outro host",
+                code=4)
+    if base_url and provider not in ("local", "custom", "off"):
+        host = _url_host(base_url)
+        off_list = bool(host) and host not in official
+        same = bool(host) and host == stored_h
+        if off_list and not same and not new_key and (env.get(kenv) or not terminal):
+            raise util.BrainError(
+                "endereço fora do provedor exige colar a chave de novo — a anterior não sai da máquina",
+                code=4)
+        if off_list and not same and not terminal:
+            gates.verify_approval(approval, what="memory setup --mode full", allow_surface=False)
+
+
 def set_slot(brain, slot: str, provider: str, *, model: str = "", models: dict | None = None,
              base_url: str = "", dimensions: int = 0, candidates: int = 0, key: str | None = None,
-             recall: bool | str | None = None, effort: str = "", efforts: dict | None = None) -> dict:
-    """Grava a escolha: .env (wire + chave) + [memory] (provedor/modelo/flags). Devolve o resumo."""
+             recall: bool | str | None = None, effort: str = "", efforts: dict | None = None,
+             approval: str | None = None, _unattended: bool = False, _terminal: bool = False) -> dict:
+    """Grava a escolha: hindsight.env (wire + chave) + [memory] (provedor/modelo/flags). Devolve o resumo.
+
+    Agente e noturno não escolhem para onde o texto do vault vai. Quem acompanha modelo
+    (`follow_latest`, migração) passa `_unattended` e não mexe em provedor, endereço nem chave.
+    """
+    if not _unattended:
+        gates.require_owner_present("memory providers set")
     if slot not in SLOTS:
         raise util.BrainError(f"slot inválido: {slot!r} — use {', '.join(SLOTS)}", code=4)
     if slot == "llm" and provider in LOCAL_LLM_BLOCKED:
@@ -796,6 +1075,7 @@ def set_slot(brain, slot: str, provider: str, *, model: str = "", models: dict |
     rebuild = slot == "embeddings" and embeddings_change_pending(brain, provider, model or p.get("model", ""),
                                                                  int(dimensions or p.get("dimensions", 0) or 0))
     cur_env = config.load_env(brain.inst)
+    _guard_slot_endpoint(slot, provider, p, base_url, key, mem, cur_env, approval=approval, terminal=_terminal)
     effort_explicit = {**({"default": effort.strip().lower()} if (effort or "").strip() else {}),
                        **{op: str(v).strip().lower() for op, v in (efforts or {}).items() if str(v or "").strip()}}
     warnings: list[str] = []
@@ -851,6 +1131,25 @@ def set_slot(brain, slot: str, provider: str, *, model: str = "", models: dict |
             and cur_env.get("HINDSIGHT_API_LLM_REASONING_EFFORT", "").strip().lower() == "max"):
         env_updates.pop("HINDSIGHT_API_LLM_REASONING_EFFORT", None)
         unset_env = [k for k in unset_env if k != "HINDSIGHT_API_LLM_REASONING_EFFORT"]
+    if slot in ("llm", "embeddings", "reranker"):
+        # Troca de provedor sem chave nova: a chave de OUTRO provedor não vai para este.
+        # Local/off não transmitem a chave, então ela fica no arquivo (e volta com o dono dela).
+        # Voltar ao provedor original não ressuscita a chave de um terceiro.
+        prev_p = mem.get(f"{slot}_provider") or ""
+        if prev_p and prev_p != provider and not str(key or "").strip():
+            old_env = (PROVIDERS[slot].get(prev_p) or {}).get("key_env") or ""
+            new_env = p.get("key_env") or ""
+            bound = mem.get(f"{slot}_key_provider") or ""
+            held = cur_env.get(old_env) or (slot == "llm" and cur_env.get("HINDSIGHT_API_LLM_API_KEY"))
+            if not bound and held:
+                bound = prev_p
+            sends = bool(new_env) or slot == "llm"
+            if bound and bound != provider and sends:
+                for kenv in (old_env, new_env, "HINDSIGHT_API_LLM_API_KEY" if slot == "llm" else ""):
+                    if kenv and kenv not in unset_env:
+                        unset_env.append(kenv)
+                    if kenv:
+                        env_updates.pop(kenv, None)
     if slot == "llm":
         # a escolha nova regrava a tabela por operação INTEIRA: modelo de operação que ela não define sai do .env —
         # senão o retain seguia com o modelo do provedor anterior (claude-haiku no OpenAI) e falhava no servidor.
@@ -887,8 +1186,7 @@ def set_slot(brain, slot: str, provider: str, *, model: str = "", models: dict |
             unset_env.append("HINDSIGHT_API_RECALL_DECISION_MODEL_MAX_CANDIDATES")
         elif not rec_on:
             unset_env.append("HINDSIGHT_API_RECALL_DECISION_MODEL_MAX_CANDIDATES")
-    from .setup import set_env                     # lazy: setup importa memory em tempo de execução
-    changed_env = set_env(brain.inst, env_updates, unset=unset_env)
+    changed_env = write_memory_env(brain.inst, env_updates, unset=unset_env)
 
     cfg_updates: dict = {f"{slot}_provider": provider}
     if slot == "llm":
@@ -918,6 +1216,15 @@ def set_slot(brain, slot: str, provider: str, *, model: str = "", models: dict |
             if mem.get("decision_recall"):         # o que o recall devolve ao desligar (a variável está com ele agora)
                 cfg_updates["decision_recall_saved_reranker_cap"] = (
                     str(cfg_updates["reranker_max_candidates"]) if cfg_updates["reranker_max_candidates"] else "")
+    if slot in ("llm", "embeddings", "reranker"):
+        kenv = p.get("key_env") or ""
+        eff = base_url or p.get("base_url", "")
+        if kenv and kenv in env_updates:
+            cfg_updates[f"{slot}_key_provider"] = provider
+            cfg_updates[f"{slot}_key_base_url"] = eff
+        elif any(k in unset_env for k in filter(None, (kenv, "HINDSIGHT_API_LLM_API_KEY" if slot == "llm" else ""))):
+            cfg_updates[f"{slot}_key_provider"] = ""
+            cfg_updates[f"{slot}_key_base_url"] = ""
     flag = CLOUD_FLAGS.get(slot)
     if flag:
         cfg_updates[flag] = provider not in ("local", "off")
@@ -955,7 +1262,7 @@ def _recreate_and_verify(brain, say) -> tuple[bool, str]:
     """Recria o servidor com o .env atual e confere o LLM (health/llm). (ok, motivo)."""
     from . import memory, setup
     mem = brain.inst.cfg["memory"]
-    env_file = brain.inst.env_file if brain.inst.env_file.exists() else None
+    env_file = compose_env_file(brain.inst)
     ui = setup._SayOnly(say)
     if not setup.docker_available():
         return False, "Docker/OrbStack fora do ar"
@@ -1005,20 +1312,20 @@ def follow_latest(brain, *, http=None, now: float | None = None, force: bool = F
         return out
     eff = efforts_of(mem.get("llm_effort", ""))
     snap_env = config.load_env(brain.inst)
+    kept_url = snap_env.get("HINDSIGHT_API_LLM_BASE_URL", "")
     snap_cfg = {k: mem.get(k) for k in ("llm_models", "llm_pinned", "llm_follow_v", "llm_effort")}
     note = ""
     try:
-        set_slot(brain, "llm", provider, models=explicit, effort=eff.get("default", ""),
-                 efforts={k: v for k, v in eff.items() if k != "default"})
+        set_slot(brain, "llm", provider, models=explicit, base_url=kept_url, effort=eff.get("default", ""),
+                 efforts={k: v for k, v in eff.items() if k != "default"}, _unattended=True)
     except util.BrainError:
-        set_slot(brain, "llm", provider, models=explicit)        # esforço dito não cabe no modelo novo
+        set_slot(brain, "llm", provider, models=explicit, base_url=kept_url, _unattended=True)
         note = "o esforço que você fixou não existe no modelo novo — voltou ao padrão do modelo"
     ok, why = (recreate or _recreate_and_verify)(brain, say)
     if not ok:
-        from .setup import set_env
         keys = {k for k in config.load_env(brain.inst) if k.startswith("HINDSIGHT_API_")}
-        set_env(brain.inst, {k: v for k, v in snap_env.items() if k in keys or k.startswith("HINDSIGHT_API_")},
-                unset=[k for k in keys if k not in snap_env])
+        write_memory_env(brain.inst, {k: v for k, v in snap_env.items() if k.startswith("HINDSIGHT_API_")},
+                         unset=[k for k in keys if k not in snap_env])
         config.set_keys(brain.inst, "memory", snap_cfg)
         brain.inst = config.load(brain.inst.root)
         brain.reload()
@@ -1045,8 +1352,10 @@ def migrate_env(brain) -> list[str]:
     cur = models_of(mem.get("llm_models", ""))
     explicit = {op: cur[op] for op in pinned_ops(brain) if cur.get(op)}
     eff = efforts_of(mem.get("llm_effort", ""))
-    res = set_slot(brain, "llm", mem["llm_provider"], models=explicit or None, effort=eff.get("default", ""),
-                   efforts={k: v for k, v in eff.items() if k != "default"} or None)
+    kept_url = config.load_env(brain.inst).get("HINDSIGHT_API_LLM_BASE_URL", "")
+    res = set_slot(brain, "llm", mem["llm_provider"], models=explicit or None, base_url=kept_url,
+                   effort=eff.get("default", ""),
+                   efforts={k: v for k, v in eff.items() if k != "default"} or None, _unattended=True)
     return list(res["env"])
 
 
@@ -1133,7 +1442,8 @@ def stack(brain) -> dict:
             "cloud": (slot != "llm" and provider not in ("local", "off"))
                      or (slot == "llm" and bool(provider) and provider not in LOCAL_LLM_BLOCKED),
             "key_env": kenv,
-            "key_present": bool(kenv and env.get(kenv)),
+            "key_present": (key_present(slot, provider, env, mem) if slot != "decision"
+                            else bool(kenv and env.get(kenv))),
             "local": bool(p.get("local")) or (slot == "llm" and provider in LOCAL_LLM_BLOCKED),
             "managed": bool(p.get("managed")),       # chave nasce no Brain (decisor local): nunca se cola
         }
@@ -1264,9 +1574,11 @@ def cli(args, brain) -> None:
         res = set_slot(brain, args.slot, args.provider, model=args.model or "",
                        models=_parse_models(args.models) if args.models else None,
                        base_url=args.base_url or "", dimensions=args.dimensions or 0,
-                       candidates=args.candidates or 0, key=args.key,
+                       candidates=args.candidates or 0,
+                       key=resolve_cli_secret(getattr(args, "key", None), "BRAIN_KEY"),
                        recall=getattr(args, "recall", None), effort=getattr(args, "effort", None) or "",
-                       efforts=_parse_efforts(args.efforts) if getattr(args, "efforts", None) else None)
+                       efforts=_parse_efforts(args.efforts) if getattr(args, "efforts", None) else None,
+                       _terminal=True)
         print(f"✓ {res['slot']} → {res['label']}")
         if res.get("models"):
             print(f"  modelos: {_fmt_models(_fmt_spec(res['models']))}")
@@ -1286,7 +1598,8 @@ def cli(args, brain) -> None:
         from .memory import mode as _mem_mode
         _is_full = _mem_mode(brain.inst.cfg["memory"]) == "full"
         _full = " -f services/compose.full.yaml" if _is_full else ""
-        _recreate = f"docker compose -f services/compose.yaml{_full} --env-file config/.env up -d"
+        _envf = "--env-file config/hindsight.env" if (brain.inst.config_dir / "hindsight.env").is_file() else "--env-file config/.env"
+        _recreate = f"docker compose -f services/compose.yaml{_full} {_envf} up -d"
         if res["cloud"]:
             print("  ⚠ egress: texto do vault vai para a API do provedor — recreate do container aplica "
                   f"({_recreate})")

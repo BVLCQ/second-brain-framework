@@ -60,8 +60,15 @@ def compose_argv(root: Path, mode: str, *, services_dir: Path | None = None,
     services = services_dir or (FRAMEWORK / "services")
     args = ["compose"]
     if mode == "full":
-        env = env_file if env_file is not None else (Path(root) / "config" / ".env")
-        if env.is_file():
+        if env_file is not None:
+            env = env_file
+        else:
+            from .providers import compose_env_file
+            env = compose_env_file(type("I", (), {
+                "config_dir": Path(root) / "config",
+                "env_file": Path(root) / "config" / ".env",
+            })())
+        if env is not None and Path(env).is_file():
             args += ["--env-file", str(env)]
         args += ["-f", str(services / "compose.yaml"), "-f", str(services / "compose.full.yaml")]
     else:
@@ -368,6 +375,73 @@ def _copy_volume(run, image: str, src: str, dst: str, *, wipe_dst: bool) -> tupl
                 "--entrypoint", "sh", image, "-c", script], 900)
 
 
+def _sync_lock_live(lock: Path) -> bool:
+    """O lock é de um processo que ainda existe? Pid morto é trava velha.
+
+    Arquivo vazio ou ilegível e recém-criado ainda está sendo escrito (O_EXCL + write):
+    não se rouba. Lixo velho, sim.
+    """
+    try:
+        raw = lock.read_text(encoding="utf-8").strip()
+        pid = int(raw)
+    except (OSError, ValueError):
+        try:
+            return time.time() - lock.stat().st_mtime < 30
+        except OSError:
+            return False
+    return pid > 0 and util.pid_alive(pid)
+
+
+def _acquire_sync_lock(lock: Path) -> str:
+    """'ok' se este processo criou a trava, 'busy' se outro vivo a segura, 'fail' se não deu para criar.
+
+    Criação atômica (O_CREAT|O_EXCL). Falha de disco não é ignorada: quem chama aborta.
+    """
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return "fail"
+    for _ in range(2):
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            if _sync_lock_live(lock):
+                return "busy"
+            try:
+                lock.unlink()
+            except OSError:
+                return "fail"
+            continue
+        except OSError:
+            return "fail"
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        except OSError:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            try:
+                lock.unlink()
+            except OSError:
+                pass
+            return "fail"
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return "ok"
+    return "fail"
+
+
+def _release_sync_lock(lock: Path) -> None:
+    try:
+        if lock.is_file() and lock.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            lock.unlink()
+    except OSError:
+        pass
+
+
 def sync_server(inst, *, run=None, probes=None, sleep=time.sleep, waits: int = 24, pause: float = 5,
                 verify_llm=None) -> dict | None:
     """Depois de um `brain update`: o servidor de memória acompanha o código. Duas coisas, nesta ordem:
@@ -382,20 +456,16 @@ def sync_server(inst, *, run=None, probes=None, sleep=time.sleep, waits: int = 2
     if run is None and probes is None and decider._scratch(Path(inst.root)):
         return None
     lock = Path(inst.logs) / "server-sync.lock"     # o watchdog roda a cada 5 min; baixar ~2 GB pode levar mais
-    try:
-        if lock.exists() and time.time() - lock.stat().st_mtime < 30 * 60:
-            return None
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        lock.write_text(str(os.getpid()), encoding="utf-8")
-    except OSError:
-        pass
+    got = _acquire_sync_lock(lock)
+    if got == "busy":
+        return None
+    if got == "fail":
+        return {"state": "failed",
+                "detail": "não consegui travar a atualização do servidor de memória — nada foi mudado"}
     try:
         return _sync_server(inst, run=run, probes=probes, sleep=sleep, waits=waits, pause=pause, verify_llm=verify_llm)
     finally:
-        try:
-            lock.unlink()
-        except OSError:
-            pass
+        _release_sync_lock(lock)
 
 
 def _sync_server(inst, *, run, probes, sleep, waits: int, pause: float, verify_llm) -> dict | None:

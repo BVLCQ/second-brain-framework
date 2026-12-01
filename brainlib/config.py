@@ -58,16 +58,22 @@ DEFAULTS: dict = {
         "entity_types": {"pessoa": "PERSON", "projeto": "PROJECT", "area": "ORG"},
         # provedores (plano memory-providers.md): a ESCOLHA mora aqui; a chave mora no config/.env
         "llm_provider": "",                    # "" = ainda não escolhido · anthropic|openai|fireworks|zai|lmstudio|custom (só full)
+        "llm_key_provider": "",                # provedor dono da chave do LLM (troca sem chave nova apaga)
+        "llm_key_base_url": "",                # endereço a que essa chave pertence
         "llm_models": "",                      # "retain=…,consolidation=…" por operação (vazio = recomendados do provedor)
         "llm_pinned": "",                      # operações com modelo FIXADO pelo dono; as outras seguem o mais novo da linha
         "llm_follow_v": 0,                     # 1 = llm_pinned vale (0 = instância anterior: o Brain deduz quem segue)
         "llm_effort": "",                      # esforço dito pelo dono: "high" ou "default=high,retain=low" (vazio = padrão)
         "embeddings_provider": "local",        # local (LM Studio, zero egress) | fireworks | openai | cohere | custom
+        "embeddings_key_provider": "",
+        "embeddings_key_base_url": "",
         "embeddings_model": "text-embedding-bge-m3",
         "embeddings_base_url": "",
         "embeddings_dimensions": 0,            # 0 = não força (fireworks MRL usa 1536)
         "cloud_embeddings": False,             # true = embeddings fora da máquina (registro de egresso)
         "reranker_provider": "off",            # off = fusão RRF (veredito 2026-11-07) | fireworks | cohere | zeroentropy | openrouter | custom
+        "reranker_key_provider": "",
+        "reranker_key_base_url": "",
         "reranker_model": "",
         "reranker_base_url": "",
         "reranker_max_candidates": 0,
@@ -206,16 +212,34 @@ def _read_cfg(config_dir: Path) -> dict:
     return cfg
 
 
-def load_env(inst: Instance) -> dict[str, str]:
-    """Lê config/.env sem nunca imprimir valores. Ambiente do processo tem precedência."""
+def _parse_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
-    if inst.env_file.exists():
-        for line in inst.env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            values[k.strip()] = v.strip().strip('"').strip("'")
+    if not path.exists():
+        return values
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        ks = k.strip()
+        if ks and not ks.startswith("#"):
+            values[ks] = v.strip().strip('"').strip("'")
+    return values
+
+
+def load_env(inst: Instance) -> dict[str, str]:
+    """Lê config/.env e, se existir, config/hindsight.env.
+
+    Com o arquivo da memória presente, HINDSIGHT_API_* vêm só dele — a chave apagada na troca
+    de provedor não volta do config/.env. GOOGLE_* e GITHUB_TOKEN continuam no config/.env.
+    Ambiente do processo tem precedência. Nunca imprime valores.
+    """
+    values = _parse_env_file(inst.env_file)
+    hs = inst.config_dir / "hindsight.env"
+    if hs.exists():
+        for k in [k for k in values if k.startswith("HINDSIGHT_API_")]:
+            values.pop(k, None)
+        values.update(_parse_env_file(hs))
     for k in list(values):
         if os.environ.get(k):
             values[k] = os.environ[k]

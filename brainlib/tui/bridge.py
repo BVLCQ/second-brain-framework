@@ -111,11 +111,47 @@ def _agent_env(inst) -> dict:
     return {**_env(inst), "BRAIN_AGENT": "1"}
 
 
-def run_brain(inst, args: list[str], timeout: int = 300) -> Result:
-    """Chama `./brain <args>` (lista de argumentos, sem shell)."""
-    argv = [sys.executable, str(FRAMEWORK / "brain"), *safe_args(args)]
+_SECRET_TO_ENV = {"--key": "BRAIN_KEY", "--emb-key": "BRAIN_EMB_KEY", "--reranker-key": "BRAIN_RERANKER_KEY"}
+
+
+def split_secret_args(args: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Tira --key/--emb-key/--reranker-key do argv e devolve o valor para o ambiente do filho."""
+    out: list[str] = []
+    env: dict[str, str] = {}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        flag, sep, inline = a.partition("=")
+        name = _SECRET_TO_ENV.get(flag if sep else "")
+        if sep and name:
+            if inline and inline != "***":
+                env[name] = inline
+            i += 1
+            continue
+        if a in _SECRET_TO_ENV:
+            nxt = args[i + 1] if i + 1 < len(args) else ""
+            if nxt and nxt != "***":
+                env[_SECRET_TO_ENV[a]] = nxt
+            i += 2 if i + 1 < len(args) else 1
+            continue
+        out.append(a)
+        i += 1
+    return out, env
+
+
+def run_brain(inst, args: list[str], timeout: int = 300, env_extra: dict | None = None) -> Result:
+    """Chama `./brain <args>` (lista de argumentos, sem shell). Chave de provedor vai no ambiente, não no argv."""
+    clean, lifted = split_secret_args(safe_args(args))
+    env = _env(inst)
+    for k, v in lifted.items():
+        if v and v != "***":
+            env[k] = v
+    for k, v in (env_extra or {}).items():
+        if v:
+            env[k] = v
+    argv = [sys.executable, str(FRAMEWORK / "brain"), *clean]
     try:
-        p = subprocess.run(argv, cwd=inst.root, env=_env(inst), capture_output=True, text=True,
+        p = subprocess.run(argv, cwd=inst.root, env=env, capture_output=True, text=True,
                            timeout=timeout, check=False, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return Result(args, 124, "", f"tempo esgotado ({timeout}s)")

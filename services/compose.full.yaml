@@ -1,15 +1,15 @@
 # Override do modo full (LLM do dono) — soma ao services/compose.yaml:
-#   docker compose --env-file config/.env \
+#   docker compose --env-file config/hindsight.env \
 #     -f services/compose.yaml -f services/compose.full.yaml up -d
 #
-# Tudo que é segredo mora no config/.env (0600, cego pro git): o `--env-file` alimenta a
-# interpolação ${…} abaixo — nenhum valor de chave passa por este arquivo. Sem a variável
-# no .env, vale o fallback (lmstudio local, o mesmo do embed).
+# As chaves do LLM moram em config/hindsight.env (0600). O `--env-file` só interpola ${…}
+# deste arquivo — GOOGLE_* e GITHUB_TOKEN ficam no config/.env e não entram no container.
+# Sem a variável, vale o fallback (lmstudio local, o mesmo do embed).
 # Pré-requisitos do modo full (plano da memória §4.3): chave do dono + nada público.
 services:
   hindsight:
     environment:
-      # Identidade do LLM default (a chave de verdade vem do config/.env):
+      # Identidade do LLM default (a chave de verdade vem do config/hindsight.env):
       HINDSIGHT_API_LLM_PROVIDER: ${HINDSIGHT_API_LLM_PROVIDER:-lmstudio}
       HINDSIGHT_API_LLM_BASE_URL: ${HINDSIGHT_API_LLM_BASE_URL:-http://host.docker.internal:1234/v1}
       HINDSIGHT_API_LLM_MODEL: ${HINDSIGHT_API_LLM_MODEL:-qwen/qwen3-4b-2507}

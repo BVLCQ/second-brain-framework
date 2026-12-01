@@ -127,9 +127,13 @@ class ProvidersTests(unittest.TestCase):
 
             def run(provider, key=None):
                 args = argparse.Namespace(pcmd="set", slot="embeddings", provider=provider, model="", models=None,
-                                          base_url="", dimensions=0, candidates=0, key=key, recall=None)
+                                          base_url="", dimensions=0, candidates=0, key=None, recall=None)
                 buf = io.StringIO()
-                with contextlib.redirect_stdout(buf), mock.patch.object(providers, "_lms_state", return_value="up"):
+                env = {"BRAIN_KEY": key} if key else {}
+                with contextlib.redirect_stdout(buf), mock.patch.object(providers, "_lms_state", return_value="up"), \
+                        mock.patch.dict(os.environ, env, clear=False):
+                    if not key:
+                        os.environ.pop("BRAIN_KEY", None)
                     providers.cli(args, b)
                 return buf.getvalue()
 
