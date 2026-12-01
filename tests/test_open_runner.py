@@ -87,9 +87,12 @@ class OpenRunnerTests(unittest.TestCase):
         for forbidden in ("Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task"):
             self.assertNotIn(forbidden, runner.HEADLESS_TOOLS)
 
-        # Sessão interativa do dono permanece intacta
-        self.assertIn("Bash", runner.CLAUDE_TOOLS)
-        self.assertIn("Bash", perms.static_settings()["permissions"]["allow"])
+        # Sessão interativa versionada: comandos estreitos, sem Bash solto
+        allow = perms.static_settings()["permissions"]["allow"]
+        self.assertNotIn("Bash", runner.CLAUDE_TOOLS)
+        self.assertNotIn("Bash", allow)
+        self.assertIn("Bash(./brain *)", allow)
+        self.assertIn("Bash(git status*)", allow)
 
     def test_nightly_claude_argv_restricted_and_env_denies(self):
         cfg = self._cfg(runner={"agent": "claude", "allow": ["mcp__x__ler"]})
@@ -155,10 +158,12 @@ class OpenRunnerTests(unittest.TestCase):
                 night_argv = runner.preset_argv(preset_name, cfg, "/update", night=True)
                 self.assertIsNotNone(night_argv, preset_name)
                 self.assertNotIn(bypass_flag, night_argv, preset_name)
-                # Ações ⚡ (owner clicked) preservam as flags dos presets não-claude
+                # Painel e TUI também não levam bypass; só allow_bypass=True (terminal interativo, padrão OFF)
                 tui_argv = bridge.agent_argv(self._cfg(runner={"agent": preset_name}), "/dump")
                 self.assertIsNotNone(tui_argv, preset_name)
-                self.assertIn(bypass_flag, tui_argv, preset_name)
+                self.assertNotIn(bypass_flag, tui_argv, preset_name)
+                opted = bridge.agent_argv(self._cfg(runner={"agent": preset_name}), "/dump", allow_bypass=True)
+                self.assertIn(bypass_flag, opted, preset_name)
 
     def test_nightly_skips_non_claude_presets_and_records_step_failure(self):
         for preset_name, bin_name in (
@@ -224,7 +229,7 @@ class OpenRunnerTests(unittest.TestCase):
             with mock.patch("shutil.which", return_value="/bin/agy"):
                 agy_argv = bridge.agent_argv(inst.cfg, "/dump")
             self.assertIsNotNone(agy_argv)
-            self.assertIn("--dangerously-skip-permissions", agy_argv)
+            self.assertNotIn("--dangerously-skip-permissions", agy_argv)
 
             lines: list[str] = []
             rc = asyncio.run(bridge.run_agent(inst, agy_argv, lines.append, run=fake_spawn))
@@ -301,6 +306,53 @@ class OpenRunnerTests(unittest.TestCase):
             self.assertIn("mcp__gdrive__create_file", allowed)
             self.assertNotIn("mcp__slack__slack_send_message", allowed)
             self.assertNotIn("mcp__gdrive__delete_file", allowed)
+
+
+    def test_headless_claude_does_not_inherit_accept_edits(self):
+        cfg = self._cfg(runner={"agent": "claude", "allow": ["mcp__x__ler"]})
+        with mock.patch("shutil.which", return_value="/usr/bin/claude"):
+            built = (
+                runner.preset_argv("claude", cfg, "/update", night=True),
+                runner.agent_command(cfg),
+                bridge.agent_argv(cfg, "/dump"),
+            )
+        for argv in built:
+            self.assertIsNotNone(argv)
+            self.assertNotIn("acceptEdits", argv)
+            if "--setting-sources" in argv:
+                self.assertNotEqual(argv[argv.index("--setting-sources") + 1], "user")
+            self.assertIn("dontAsk", argv)
+            allowed = argv[argv.index("--allowedTools") + 1:]
+            self.assertNotIn("Bash", allowed)
+            for forbidden in ("Edit", "Write", "WebFetch"):
+                self.assertNotIn(forbidden, allowed)
+            dis = argv[argv.index("--disallowedTools") + 1:argv.index("--allowedTools")]
+            for denied in ("Edit", "Write", "WebFetch"):
+                self.assertIn(denied, dis)
+        self.assertIsNotNone(runner._nightly_unsupported("gemini"))
+        self.assertIsNotNone(runner._nightly_unsupported("cursor"))
+        self.assertIsNone(runner._nightly_unsupported("claude"))
+        with mock.patch("shutil.which", return_value="/bin/gemini"):
+            gemini = bridge.agent_argv(self._cfg(runner={"agent": "gemini"}), "/dump")
+        self.assertNotIn("--yolo", gemini)
+        with mock.patch("shutil.which", return_value="/bin/cursor-agent"):
+            cursor = bridge.agent_argv(self._cfg(runner={"agent": "cursor"}), "/dump")
+        self.assertNotIn("--force", cursor)
+
+        with tempfile.TemporaryDirectory() as td:
+            b = _make_brain(Path(td), '\n[runner]\nagent = "claude"\n')
+            seen = []
+
+            def fake_run(cmd, **kw):
+                seen.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+            with mock.patch.object(runner.shutil, "which", side_effect={"claude": "/bin/claude"}.get):
+                runner.run_agent(b, run=fake_run)
+            self.assertEqual(len(seen), 1)
+            self.assertIn("--settings", seen[0])
+            self.assertNotIn("acceptEdits", seen[0])
+            self.assertIn("dontAsk", seen[0])
 
 
 if __name__ == "__main__":

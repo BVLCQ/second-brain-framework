@@ -442,7 +442,7 @@ Dúvida que bloqueia o agente ou que é do dono decidir **não fica só no log n
 só o dono responde** (`brain ask answer`, pela TUI) e nunca no noturno, que pode perguntar mas não responder. Estados:
 aberta → respondida → aplicada (ou descartada). **Passo 0 do `/dump` e do `/update`:** `./brain ask list --answered`, aplicar cada
 resposta (alias, ação, reclassificação) e gravar `./brain ask applied ASK-#### --how "…"` — é a fila de reserva quando a TUI não
-consegue retomar o agente na hora. **Ferramenta nativa não gera ASK:** o preset headless do Claude (noturno e ações ⚡) só executa `./brain` além de leitura (`Read`/`Grep`/`Glob`, `runner.HEADLESS_TOOLS`) — sem `Bash` irrestrito e sem Edit/Write/Web. A sessão interativa do dono (`runner.CLAUDE_TOOLS`) não muda. Permissão negada de MCP também vira ASK (`kind=permissao`);
+consegue retomar o agente na hora. **Ferramenta nativa não gera ASK:** o preset headless do Claude (noturno e ações ⚡) só executa `./brain` além de leitura (`Read`/`Grep`/`Glob`, `runner.HEADLESS_TOOLS`) — sem `Bash` irrestrito e sem Edit/Write/Web. A sessão interativa do dono (`runner.CLAUDE_TOOLS`) pré-autoriza só `./brain`, git status/diff/log, ls, rg e leitura — sem Bash solto, sem WebFetch e sem edição automática. Permissão negada de MCP também vira ASK (`kind=permissao`);
 liberar grava a regra em
 `[tui].agent_allow` (`brain agent allow`), **exceto** ferramenta MCP de escrita no mundo exterior (enviar, postar, criar, mover…),
 que nunca é liberada por aí: passa pelas portas (`/outbox`, `/publish`).

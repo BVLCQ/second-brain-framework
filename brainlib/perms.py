@@ -1,16 +1,18 @@
-"""Permissões da sessão interativa do Claude Code (chat do dono) — o cérebro nunca deve pedir licença para trabalhar.
+"""Permissões da sessão interativa do Claude Code (chat do dono).
 
-O agente headless (noturno, ações ⚡) já roda com as ferramentas nativas liberadas (`runner.CLAUDE_TOOLS`). A sessão
-interativa (terminal, app desktop) não tinha nada equivalente e perguntava a cada `ls`, `cat`, pasta fora do cwd e MCP de
-leitura. Duas camadas, ambas lidas pelo Claude Code sem nenhum passo manual:
+O arquivo versionado libera só `./brain`, `git status`/`diff`/`log`, `ls`, `rg` e leitura (Read, Glob, Grep).
+Bash solto, Edit, Write e rede não entram. Segredo (config/.env, ~/.ssh, ~/.aws) não depende de um padrão de `cat`:
+head, less e python também são negados, e o sandbox recusa esses caminhos no filesystem.
+Duas camadas, ambas lidas pelo Claude Code sem nenhum passo manual:
 
-* `.claude/settings.json` (git, genérico): ferramentas nativas liberadas + os limites duros da Constituição em `deny`.
+* `.claude/settings.json` (git, genérico): allow estreito + os limites duros da Constituição em `deny` + sandbox.
 * `.claude/settings.local.json` (gitignorado, gerado aqui): o que é da instância — MCP de leitura (`[runner].allow`),
   a porta oppdrive (`[oppdrive].tools`), extras do dono (`[tui].agent_allow`) e `additionalDirectories` (a raiz da
   instância e as pastas de repositórios do `watch.toml`, para a sessão num worktree ou noutra pasta enxergar o vault).
 
-Escrita no mundo exterior continua só pelas portas: `check_allow_rule` já recusa esses MCP em `agent allow`, e este módulo
-refiltra o que lê do brain.toml antes de gravar.
+O noturno não herda este allow: `runner.run_agent` sobe o claude com fonte isolada. Escrita no mundo exterior continua
+só pelas portas: `check_allow_rule` já recusa esses MCP em `agent allow`, e este módulo refiltra o que lê do brain.toml
+antes de gravar.
 """
 from __future__ import annotations
 
@@ -26,21 +28,51 @@ STATIC_FILE = ".claude/settings.json"
 LOCAL_FILE = ".claude/settings.local.json"
 RECALL_HOOK = "services/hooks/recall_context.py"
 
-# Limites duros da Constituição que valem mesmo com tudo liberado (deny vence allow).
+# Limites duros da Constituição que valem mesmo com o allow estreito (deny vence allow).
+# Leitura de segredo no Bash não pode depender só de `cat`: head, less, python, base64, curl e rg
+# leem o mesmo arquivo. O sandbox (abaixo) é o limite de filesystem quando a plataforma tem um.
+_SECRET_PATHS = (
+    "*.env*",
+    "~/.ssh/*", "*/.ssh/*",
+    "~/.aws/*", "*/.aws/*",
+    "~/.config/gh/hosts.yml*", "*/.config/gh/hosts.yml*",
+    "~/.netrc*", "*/.netrc*",
+    "~/.gnupg/*", "*/.gnupg/*",
+)
+_SECRET_READERS = ("cat", "head", "less", "python", "python3", "base64", "curl", "rg")
+
+
+def _bash_secret_denies() -> list[str]:
+    return [f"Bash(*{reader} {path})" for reader in _SECRET_READERS for path in _SECRET_PATHS]
+
+
 DENY = [
     "Edit(/vault/PROCESSED/_ledger/**)",     # o livro-razão só se escreve via ./brain
     "Edit(/config/.env)", "Read(/config/.env)", "Edit(/.env)", "Read(/.env)",    # segredos nunca no chat
     "Read(**/config/.env)",
     "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gh/hosts.yml)",
     "Read(~/.netrc)", "Read(~/.gnupg/**)",
-    "Bash(*cat *.env*)",
-    "Bash(*cat ~/.ssh/*)", "Bash(*cat */.ssh/*)",
-    "Bash(*cat ~/.aws/*)", "Bash(*cat */.aws/*)",
-    "Bash(*cat ~/.config/gh/hosts.yml*)", "Bash(*cat */.config/gh/hosts.yml*)",
-    "Bash(*cat ~/.netrc*)", "Bash(*cat */.netrc*)",
-    "Bash(*cat ~/.gnupg/*)", "Bash(*cat */.gnupg/*)",
+    *_bash_secret_denies(),
+    "Bash(*head *)", "Bash(*less *)", "Bash(*python*)",
+    "Bash(rg --pre*)", "Bash(rg *--pre*)", "Bash(rg --pre-glob*)",
     "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)", "Bash(git push * -f*)",
     "Bash(*--no-verify*)",                   # porta 5: nunca force, nunca --no-verify
+]
+
+# Caminhos do sandbox (convenção do Claude Code: ~/ é a home, sem prefixo é relativo ao projeto).
+SANDBOX_DENY_READ = [
+    "config/.env",
+    ".env",
+    "~/.ssh",
+    "~/.aws",
+    "~/.config/gh/hosts.yml",
+    "~/.netrc",
+    "~/.gnupg",
+]
+SANDBOX_DENY_WRITE = [
+    "vault/PROCESSED/_ledger",
+    "config/.env",
+    ".env",
 ]
 
 
@@ -48,9 +80,17 @@ def static_settings() -> dict:
     """O conteúdo esperado de `.claude/settings.json` (versionado)."""
     return {
         "permissions": {
-            "defaultMode": "acceptEdits",
+            "defaultMode": "default",
             "allow": list(runner.CLAUDE_TOOLS),
             "deny": list(DENY),
+        },
+        # Filesystem do sandbox: head/python/curl não leem segredo mesmo quando o padrão de Bash não casa.
+        "sandbox": {
+            "enabled": True,
+            "filesystem": {
+                "denyRead": list(SANDBOX_DENY_READ),
+                "denyWrite": list(SANDBOX_DENY_WRITE),
+            },
         },
         # worktree novo (app desktop) nasce sem o settings.local.json, que é gitignorado: a abertura da sessão o gera
         "hooks": {"SessionStart": [{"hooks": [{

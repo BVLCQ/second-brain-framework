@@ -278,6 +278,19 @@ def _identity_block(art, ppl_idx, projs_idx, text_fold: str) -> tuple[str, list[
     return ("\n".join(lines) or "—"), entities
 
 
+def _under_raw(path: Path, raw: Path) -> bool:
+    """Arquivo comum cujo resolve() fica dentro de vault/RAW. Link (mesmo para dentro) fica de fora:
+    um symlink no RAW para config/.env ou ~/.ssh não entra na memória nem no LLM."""
+    try:
+        if path.is_symlink():
+            return False
+        resolved = path.resolve()
+        root = raw.resolve()
+    except OSError:
+        return False
+    return resolved == root or root in resolved.parents
+
+
 def _goal_tags(brain, project_ids) -> list[str]:
     """goal:<GOAL-#> dos projetos citados (árvore do PLANNING)."""
     out: list[str] = []
@@ -312,7 +325,7 @@ def _build_documents(brain) -> list[dict]:
         docs.append({"bank": "mem", "id": doc_id, "text": text, "date": date, "tags": tags, "art": None})
     raw = inst.vault / "RAW"
     for path in sorted(raw.rglob("*")) if raw.exists() else []:
-        if not path.is_file() or "inbox" in path.relative_to(raw).parts or path.name.startswith("."):
+        if not path.is_file() or not _under_raw(path, raw) or "inbox" in path.relative_to(raw).parts or path.name.startswith("."):
             continue
         rel = inst.rel(path)
         parts = _raw_parts(rel)
@@ -376,7 +389,8 @@ def _docs_signature(brain) -> tuple:
         except OSError:
             return (0, 0)
     raw = inst.vault / "RAW"
-    files = sorted((str(p.relative_to(raw)), *st(p)) for p in raw.rglob("*") if p.is_file()) if raw.exists() else []
+    files = sorted((str(p.relative_to(raw)), *st(p)) for p in raw.rglob("*")
+                   if p.is_file() and _under_raw(p, raw)) if raw.exists() else []
     return (st(brain.ledger_path), st(inst.planning_file),
             json.dumps(inst.cfg["memory"], sort_keys=True, default=str), util.today().isoformat(), tuple(files))
 
@@ -402,7 +416,7 @@ def awaiting_dump(brain) -> list[str]:
     raw = inst.vault / "RAW"
     out = []
     for path in sorted(raw.rglob("*")) if raw.exists() else []:
-        if not path.is_file() or "inbox" in path.relative_to(raw).parts or path.name.startswith("."):
+        if not path.is_file() or not _under_raw(path, raw) or "inbox" in path.relative_to(raw).parts or path.name.startswith("."):
             continue
         rel = inst.rel(path)
         parts = _raw_parts(rel)
@@ -922,11 +936,25 @@ def _apply_mode(brain, new_mode: str, *, approval: str = "") -> None:
         gates.verify_approval(approval, what="memory setup --mode full", allow_surface=False)
         from . import providers as _prov
         llm_prov = brain.inst.cfg["memory"].get("llm_provider", "")
-        is_sub = _prov.PROVIDERS["llm"].get(llm_prov, {}).get("family") == "subscription"
+        spec = _prov.PROVIDERS["llm"].get(llm_prov, {})
+        is_sub = spec.get("family") == "subscription"
         env = config.load_env(brain.inst)
-        if not is_sub and not any(k.startswith("HINDSIGHT_API") and k.endswith("API_KEY") and v for k, v in env.items()):
-            raise util.BrainError("modo full exige a chave de LLM do dono no config/.env (ex.: HINDSIGHT_API_LLM_API_KEY) — "
-                                  "o compose lê o .env (services/compose.full.yaml); guides/memory.md", code=4)
+        if not is_sub:
+            # Só a variável do LLM escolhido conta. Chave de embeddings, reranker ou decisão não libera o full.
+            # Sem provedor ainda, vale o critério antigo (qualquer chave de LLM no arquivo da memória).
+            key_env = (spec.get("key_env") or "").strip()
+            if llm_prov and key_env:
+                if not (env.get(key_env) or "").strip():
+                    raise util.BrainError(
+                        "modo full exige a chave de LLM do dono no config/.env "
+                        f"(ex.: {key_env}) — guides/memory.md",
+                        code=4)
+            elif not any(k.startswith("HINDSIGHT_API") and k.endswith("API_KEY") and v and "EMBEDDINGS" not in k
+                         and "RERANKER" not in k and "DECISION" not in k for k, v in env.items()):
+                raise util.BrainError(
+                    "modo full exige a chave de LLM do dono no config/.env "
+                    "(ex.: HINDSIGHT_API_LLM_API_KEY) — guides/memory.md",
+                    code=4)
         updates.update({"extract": True, "cloud_llm": True, "raw_awaiting_dump": "hold"})
     else:
         raise util.BrainError(f"modo inválido: {new_mode!r} — use none, embed ou full", code=4)
@@ -1162,10 +1190,19 @@ def cli(args, brain) -> None:
         return
     if c == "setup":
         _headless = ("provider", "embeddings", "reranker", "key", "emb_key", "reranker_key", "model")
-        if any(getattr(args, k, None) for k in _headless):
-            # fluxo roteirizado (mesma fonte do painel e do formulário memory.mode da TUI)
+        from .providers import resolve_cli_secret
+        # A TUI tira --key do argv e manda o segredo em BRAIN_KEY. Sem isto, modo já escolhido
+        # e chave colada não grava nada.
+        key = resolve_cli_secret(getattr(args, "key", None), "BRAIN_KEY")
+        emb_key = resolve_cli_secret(getattr(args, "emb_key", None), "BRAIN_EMB_KEY")
+        reranker_key = resolve_cli_secret(getattr(args, "reranker_key", None), "BRAIN_RERANKER_KEY")
+        if any(getattr(args, k, None) for k in _headless) or key or emb_key or reranker_key:
             from .setup import configure_memory
-            final = configure_memory(brain, {k: getattr(args, k, None) for k in _headless + ("mode", "approval")})
+            data = {k: getattr(args, k, None) for k in _headless + ("mode", "approval")}
+            data["key"] = key
+            data["emb_key"] = emb_key
+            data["reranker_key"] = reranker_key
+            final = configure_memory(brain, data)
             print(f"✓ memória {final}")
             return
         if getattr(args, "mode", None):

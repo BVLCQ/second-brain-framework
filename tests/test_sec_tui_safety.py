@@ -220,7 +220,7 @@ class TuiSafetyTest(unittest.IsolatedAsyncioTestCase):
                 app.screen.action_submit()
                 await self.settle(app, pilot)
             self.assertTrue(seen_argv)
-            self.assertIn(tok, seen_argv[0])
+            self.assertNotIn(tok, seen_argv[0])
             self.assertNotIn(tok, self.log_text(app))
             self.assertIn("***", self.log_text(app))
 
