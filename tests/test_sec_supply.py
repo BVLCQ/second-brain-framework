@@ -365,5 +365,29 @@ class UpdateSignatureTests(unittest.TestCase):
         self.assertEqual(hook.read_text(encoding="utf-8"), "HOOK-NOVO-ARVORE\n")
 
 
+class TokenGuidanceTests(unittest.TestCase):
+    """#225: o texto do token não recomenda validade infinita nem esconde o alcance de public_repo."""
+
+    PHRASES = ("só abre e lê issues", "o risco é mínimo", "No expiration", "sem validade")
+    FILES = (
+        "brainlib/assets/src/extra.js",
+        "brainlib/assets/onboarding.html",
+        "brainlib/assets/dashboard.html",
+        "brainlib/assets/portfolio.html",
+        "guides/user-guide.md",
+    )
+
+    def test_o_wizard_nao_vende_token_classico_sem_prazo(self):
+        for rel in self.FILES:
+            body = (ROOT / rel).read_text(encoding="utf-8")
+            for phrase in self.PHRASES:
+                self.assertNotIn(phrase, body, f"{rel} ainda diz {phrase!r}")
+            self.assertIn("fine-grained", body, rel)
+            self.assertIn("Issues: Read and write", body, rel)
+            self.assertIn("90 dias", body, rel)
+            self.assertIn("public_repo", body, rel)
+            self.assertTrue("escrever código" in body or "escreve código" in body, rel)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3250,7 +3250,7 @@ SETUP.integracoes = box => {
   const gh = SS.keys.GITHUB_TOKEN || {};
   const gk = SS.keys || {};
   const gset = k => gk[k] && gk[k].set;
-  box.innerHTML = sec("Sugestões e bugs do Brain", '<p>Com um token do GitHub, as sugestões que você manda pelo Brain viram issues públicas no repo do framework. <a href="https://github.com/settings/tokens/new?scopes=public_repo&description=Brain%20%E2%80%94%20sugest%C3%B5es%20e%20bugs" target="_blank" rel="noopener">Criar token →</a> (escopo <code>public_repo</code> já marcado, sem validade)</p>' +
+  box.innerHTML = sec("Sugestões e bugs do Brain", '<p>Com um token do GitHub, as sugestões que você manda pelo Brain viram issues públicas no repo do framework. Use um token <b>fine-grained</b> de um único repositório, com <b>Issues: Read and write</b> e validade de <b>90 dias</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Criar token fine-grained →</a> Um token clássico <code>public_repo</code> pode escrever código em todo repositório público em que a conta consegue dar push.</p>' +
       fld("Token do GitHub", '<input type="password" id="s-gh" autocomplete="off" placeholder="' + (gh.set ? "vazio mantém o atual" : "ghp_…") + '">') +
       '<div class="stactions"><span class="stmsg" id="s-m"></span><button class="btn primary" id="s-save">Salvar</button></div>', stStatus(gh.set).replace("feito", "configurado")) +
     sec("Google — foco na agenda e backup no Drive" + (gset("GOOGLE_REFRESH_TOKEN") ? ' <span class="chip h-em-dia">conectado</span>' : ""),
@@ -5867,8 +5867,8 @@ OBV.chaves = () => {
       "<h2>Sugestões e bugs do Brain " + (k.GITHUB_TOKEN.set ? '<span class="pill ok" style="margin-left:6px">configurado</span>' : "") + "</h2>" +
       '<p class="sub">Com um token do GitHub, as sugestões que você mandar pelo Brain viram issues públicas no repositório do projeto.</p>' +
       '<ol class="howto" style="margin:4px 0 12px;padding-left:20px;color:var(--muted)">' +
-        '<li>Abra <a href="https://github.com/settings/tokens/new?scopes=public_repo&description=Brain%20%E2%80%94%20sugest%C3%B5es%20e%20bugs" target="_blank" rel="noopener">a página de criação do GitHub</a> — o escopo <b>public_repo</b> já vem marcado (é o único necessário: este token só abre e lê issues em repositórios públicos).</li>' +
-        "<li>Em <b>Expiration</b>, escolha <b>No expiration</b> — sem validade, pra não parar de funcionar num mês (o risco é mínimo: issues em repos públicos, nada mais).</li>" +
+        '<li>Crie um token <b>fine-grained</b> só para o repositório do framework, com permissão <b>Issues: Read and write</b> e validade de <b>90 dias</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Abrir a página de token fine-grained</a>.</li>' +
+        "<li>Um token clássico com escopo <b>public_repo</b> pode escrever código em todo repositório público em que a conta consegue dar push. O Brain só publica issues neste repositório; se usar o clássico, escolha uma validade de 90 dias.</li>" +
         "<li>Role até o fim e clique em <b>Generate token</b>; depois cole o valor abaixo.</li>" +
       "</ol>" +
       '<label class="f" style="margin:0"><span>Token do GitHub (GITHUB_TOKEN)</span><input type="password" id="gh" placeholder="' + (k.GITHUB_TOKEN.set ? "deixe vazio para manter o atual" : "ghp_… (clássico, escopo public_repo)") + '" autocomplete="off"></label>' +
