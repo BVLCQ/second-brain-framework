@@ -271,7 +271,11 @@ def _parse_rule_args(
     return pos
 
 
+_DOCTOR_KINDS = {"orphan_bridge_pid", "fts_stale", "views_stale", "memory_unsynced"}
+
+
 def _rule_doctor(args: list[str]) -> bool:
+    # --fix/--apply não entram na ponte: a correção vai por /api/health/fix, já filtrada.
     return args == ["doctor"] or set(args[1:]) <= {"--online", "--json"}
 
 
@@ -940,6 +944,31 @@ class _Handler(BaseHTTPRequestHandler):
     def _launch_mint(self) -> None:
         self._json(200, {"ok": True, "ticket": mint_launch_ticket(self.state)})
 
+    def _health_fix_post(self) -> None:
+        """Aplica uma correção da allowlist do doctor. Não abre `doctor --fix` na ponte."""
+        if util.is_nightly() or util.is_agent():
+            self._deny(403, "só o dono aplica correção")
+            return
+        req = self._read_json_body()
+        if req is None:
+            return
+        kind = str(req.get("kind") or "")
+        from . import doctor
+        brain = self._brain()
+        plan = doctor.plan_fix(brain)
+        if kind:
+            if kind not in _DOCTOR_KINDS:
+                self._json(400, {"ok": False, "error": "esse aviso não tem reparo automático"})
+                return
+            plan = {**plan, "actions": [a for a in plan.get("actions", []) if a.get("kind") == kind]}
+        try:
+            applied = doctor.apply_fix(brain, plan)
+        except util.BrainError as e:
+            self._json(400, {"ok": False, "error": str(e)})
+            return
+        self._json(200, {"ok": True, "applied": [a.get("kind") for a in applied.get("actions", []) if a.get("status") == "applied"],
+                         "health": doctor.health_rows(brain)})
+
     def do_POST(self):                                  # noqa: N802
         try:
             path = self.path.split("?", 1)[0]
@@ -967,6 +996,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/open":
                 self._open_post()
+                return
+            if path == "/api/health/fix":
+                self._health_fix_post()
                 return
             if path == "/api/launch/mint":
                 self._launch_mint()

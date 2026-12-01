@@ -1,3 +1,14 @@
+## 2.65.0 — O painel fala do que aconteceu, não do comando
+
+> Resumo: A pílula de comando virou a gaveta Atividade, em português. O Início ficou em duas colunas, o título do cartão voltou a ser título, e cada aviso de Saúde tem um botão que repara.
+
+- **Atividade no lugar do console (#249, #255).** O topo deixa de mostrar a linha `brain …`. A gaveta conta quem fez, quando e o resultado. O detalhe técnico fica atrás de "ver detalhes". Sumiram "Copiar comando" e "rode no terminal".
+- **Início em duas colunas (#254).** De um lado o dia e o que precisa de você, com o primeiro item por inteiro. Do outro, três números, a agenda e as conquistas. Os goals ficam numa faixa embaixo. Em Goals e projetos, "Fora do plano" mostra o trabalho aberto que não está em nenhum projeto.
+- **Saúde que repara (#253).** Cada aviso diz a causa em português e traz um botão que corrige ou abre a tela certa. A lista continua sendo a checagem de sempre.
+- **Título do cartão (#256).** Só o nome da coluna fica em letras miúdas. O título do cartão volta à caixa normal, no tamanho do texto.
+- **O resumo do dia não apaga o Início (#240).** Um código entre crases que não é um id deixa de derrubar a página.
+- **Token do GitHub (#225).** O passo recomenda um fine-grained de 90 dias, só no repositório do framework, e avisa que o token clássico pode escrever código em todo repositório público da conta.
+
 ## 2.64.1 — Memória: três pontas soltas da tela unificada
 
 > Resumo: Na tela de Memória, "chave salva" passa a valer por provedor, escolher o reranker não mexe no teto do recall e o endereço (Base URL) de um provedor deixa de ser apagado quando você edita outro campo.

@@ -454,8 +454,8 @@ Promise.resolve().then(() => {
         self.assertTrue(res["closedEsc"])
         self.assertEqual(res["liveAttr"], "0")
         self.assertEqual(res["cliCmd"], "./brain update")
-        self.assertEqual(res["copiedText"], "./brain update")
-        self.assertEqual(res["fbText"], "Comando copiado")
+        self.assertEqual(res["copiedText"], "")
+        self.assertEqual(res["fbText"], "Abra o aplicativo Brain para atualizar.")
 
 
 if __name__ == "__main__":

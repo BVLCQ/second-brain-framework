@@ -642,7 +642,7 @@ class BridgeSessionShellSecurityTests(unittest.TestCase):
             self.assertFalse(res_bad["live"])
             self.assertIsNone(res_bad["sessionTok"])
             self.assertIn("data-auth-required", res_bad["viewHtml"])
-            self.assertIn("render --open", res_bad["viewHtml"])
+            self.assertIn("aplicativo", res_bad["viewHtml"])
 
             # 4. Sem token -> não chama /api/data e exibe prompt de autenticação
             res_notok = run_mode(dash_shell, "")

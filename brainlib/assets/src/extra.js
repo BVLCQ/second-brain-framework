@@ -6,6 +6,7 @@ const D0 = JSON.parse(document.getElementById("data").textContent);
 D0.counts = D0.counts || {}; D0.questions = D0.questions || []; D0.proposals = D0.proposals || [];
 D0.outbox = D0.outbox || []; D0.health = D0.health || []; D0.deliveries = D0.deliveries || [];
 D0.feedback = D0.feedback || [];
+D0.activity = D0.activity || [];
 D0.actions = D0.actions || []; D0.shares = D0.shares || []; D0.people = D0.people || [];
 D0.projects = D0.projects || []; D0.goals = D0.goals || []; D0.decisions = D0.decisions || [];
 D0.portfolio = D0.portfolio || {areas: [], processes: [], opportunities: [], gaps: []};
@@ -13,6 +14,13 @@ D0.owner = D0.owner || {name: ""};
 D0.agent_ok = !!D0.agent_ok;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function ghTokenHelp(){
+  return '<p>O Brain só publica issues no repositório do framework. O caminho recomendado é um token fine-grained, só nesse repositório, com <b>Issues: Read and write</b> e validade de <b>90 dias</b>.</p>' +
+    '<ol class="howto" style="margin:4px 0 12px;padding-left:20px">' +
+    '<li>Se você colabora no repositório, abra <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">tokens fine-grained</a>. Restrinja ao repositório do framework, marque Issues com leitura e escrita e escolha 90 dias.</li>' +
+    '<li>Quem não colabora pode abrir a issue no navegador, sem guardar token. O token clássico com escopo <b>public_repo</b> e validade de 90 dias é o recurso extra: <a href="https://github.com/settings/tokens/new?scopes=public_repo&description=Brain%20sugestoes" target="_blank" rel="noopener">criar token clássico</a>. Ele pode escrever código em todos os repositórios públicos em que a conta pode enviar alterações.</li>' +
+    "<li>Cole o valor abaixo. Ele fica só neste computador.</li></ol>";
+}
 const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
 const KMOD = IS_MAC ? "⌘K" : "Ctrl K";
@@ -45,35 +53,184 @@ window.renderFaces = function(face, F){   // F vem por parâmetro (padrão da ca
   document.querySelectorAll("#faces button").forEach(b => b.onclick = () => { location.hash = "#face/" + b.dataset.f; });
 };
 
-// ── toast + console ─────────────────────────────────────────────────────
+// ── toast + atividade (a gaveta conta o que aconteceu, em português) ──
 let toastTmr;
 function toast(msg, ms){ const t = $("#toast"); t.textContent = msg; t.classList.add("show");
   clearTimeout(toastTmr); toastTmr = setTimeout(() => t.classList.remove("show"), ms || 2800); }
-let conAuto = sessionStorage.getItem("con-fechado") !== "1";   // quem fechou, ficou fechado
+let conAuto = sessionStorage.getItem("con-fechado") !== "1";
 let conUnread = 0;
 function conToggle(force){
   const el = $("#console"), open = el.classList.contains("open");
   const on = force !== undefined ? force : !open;
   el.classList.toggle("open", on);
   document.body.classList.toggle("con-open", on);
-  conAuto = on;                                              // abrir de novo reativa o auto-open
+  conAuto = on;
   if (on) { conUnread = 0; const b = $("#conbadge"); if (b) { b.textContent = ""; b.classList.remove("on"); }
-            sessionStorage.removeItem("con-fechado"); $("#conout").scrollTop = 1e6; }
+            sessionStorage.removeItem("con-fechado"); if (typeof actPaint === "function") actPaint(); }
   else sessionStorage.setItem("con-fechado", "1");
 }
 function conOpen(){ if (conAuto) $("#console").classList.add("open"); }
+const ACT = [];
+function actSecret(s){
+  return String(s || "")
+    .replace(/\b(?:sk-|ghp_|github_pat_|xox[baprs]-|GOCSPX-)[A-Za-z0-9_\-]{6,}/g, "***")
+    .replace(/(--(?:key|emb-key|reranker-key|token|secret|password)(?:=|\s+))\S+/gi, "$1***");
+}
+function actSafe(s){
+  return actSecret(s)
+    .replace(/^brain\s+/gim, "")
+    .replace(/\bdocker\s+/gi, "")
+    .replace(/(^|\s)--\S+/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+function actDetail(text){ return actSafe(String(text || "").replace(/<[^>]+>/g, " ")); }
+function actAge(ts){
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 45) return "agora";
+  const m = Math.round(s / 60);
+  if (m < 60) return "há " + m + " min";
+  const h = Math.round(m / 60);
+  if (h < 36) return "há " + h + " h";
+  return "há " + Math.round(h / 24) + " d";
+}
+function actWhoWord(who){
+  if (who === "agente") return "o agente";
+  if (who === "rotina") return "a rotina diária";
+  return "você";
+}
+function actQuoteTitle(raw){
+  const q = String(raw || "").match(/"([^"]*)"/);
+  if (q && q[1]) return "«" + q[1] + "»";
+  const idm = String(raw || "").match(/\b(TASK-\d+)\b/i);
+  if (idm) {
+    const id = idm[1].toUpperCase();
+    const a = window.BRAIN && window.BRAIN.A && window.BRAIN.A[id];
+    if (a && a.title) return "«" + a.title + "»";
+    return id;
+  }
+  const any = String(raw || "").match(/\b((?:DEC|PROP|MSG|ASK|FOCUS|OPP|GOAL|PROJ|FB|WIN|PUB|PROC)-\d+(?:\.\d+)?)\b/i);
+  return any ? any[1].toUpperCase() : "o item";
+}
+function actDescribe(cmd){
+  const raw = String(cmd || "").trim().replace(/^brain\s+/, "");
+  const name = actQuoteTitle(raw);
+  if (/^action\s+close\b/.test(raw)) return "Fechei " + name;
+  if (/^action\s+open\b/.test(raw)) return "Abri " + name;
+  if (/^action\s+update\b/.test(raw) && /--status\s+fazendo/.test(raw)) return "Marquei " + name + " como fazendo";
+  if (/^action\s+update\b/.test(raw) && /--unpark\b/.test(raw)) return "Trouxe " + name + " de volta";
+  if (/^action\s+update\b/.test(raw) && /--park\b/.test(raw)) return "Deixei " + name + " para depois";
+  if (/^action\s+update\b/.test(raw) && /--confirm-due\b/.test(raw)) return "Confirmei o prazo de " + name;
+  if (/^action\s+update\b/.test(raw)) return "Atualizei " + name;
+  if (/^action\s+reopen\b/.test(raw)) return "Reabri " + name;
+  if (/^action\s+drop\b/.test(raw)) return "Descartei " + name;
+  if (/^action\s+merge\b/.test(raw)) return "Uni ações duplicadas";
+  if (/^proposal\s+accept\b/.test(raw)) return "Aceitei a proposta " + name;
+  if (/^proposal\s+reject\b/.test(raw)) return "Recusei a proposta " + name;
+  if (/^focus\s+approve\b/.test(raw)) return "Aprovei o plano de foco";
+  if (/^focus\s+apply\b/.test(raw)) return "Coloquei o plano de foco na agenda";
+  if (/^focus\s+(plan|sync)\b/.test(raw)) return "Atualizei o plano de foco";
+  if (/^outbox\s+approve\b/.test(raw)) return "Aprovei a mensagem " + name;
+  if (/^outbox\s+draft\b/.test(raw)) return "Guardei um rascunho de mensagem";
+  if (/^outbox\s+cancel\b/.test(raw)) return "Cancelei a mensagem " + name;
+  if (/^render\b/.test(raw)) return "Atualizei as telas";
+  if (/^doctor\b/.test(raw)) return "Conferi a saúde";
+  if (/^ask\s+answer\b/.test(raw)) return "Respondi a pergunta " + name;
+  if (/^ask\s+drop\b/.test(raw)) return "Descartei a pergunta " + name;
+  if (/^note\s+add\b/.test(raw)) return "Anotei na inbox";
+  if (/^feedback\s+sync\b/.test(raw)) return "Sincronizei as sugestões";
+  if (/^feedback\s+push\b/.test(raw)) return "Publiquei a sugestão " + name;
+  if (/^person\b/.test(raw)) return "Atualizei uma pessoa";
+  if (/^decision\b/.test(raw)) return "Registrei uma decisão";
+  if (/^delivery\b/.test(raw)) return "Registrei uma entrega";
+  if (/^plan\b/.test(raw)) return "Atualizei o plano";
+  if (/^watch\b/.test(raw)) return "Atualizei uma fonte";
+  if (/^opportunity\b/.test(raw)) return "Atualizei a oportunidade " + name;
+  if (/^publish\b/.test(raw)) return "Atualizei uma publicação";
+  if (/^share\b/.test(raw)) return "Preparei um compartilhamento";
+  if (/^search\b/.test(raw)) return "Busquei no caderno";
+  if (/^files\b/.test(raw)) return "Ajustei como os arquivos abrem";
+  if (/^doc\b/.test(raw)) return "Atualizei um documento ligado";
+  if (/^process\b/.test(raw)) return "Atualizei um processo";
+  if (/^area\b/.test(raw)) return "Atualizei uma área";
+  if (/^progress\b/.test(raw)) return "Atualizei o progresso";
+  return "Registrei uma ação no caderno";
+}
+function actLineText(a){
+  const sentence = actSafe(a.ok === false ? "Não consegui: " + (a.text || "concluir") : (a.text || "Fiz uma ação"));
+  let line = sentence + " (" + actWhoWord(a.who) + ", " + actAge(a.ts) + ")";
+  if (a.ok === false && a.cause) line += " — " + actSafe(a.cause);
+  return line;
+}
+function actPaint(){
+  const list = document.getElementById("actlist");
+  if (!list) return;
+  const liveIds = {};
+  ACT.forEach(a => { if (a.target) liveIds[String(a.target).toUpperCase()] = 1; });
+  const ledger = ((window.BRAIN && window.BRAIN.M && window.BRAIN.M.activity) || []).filter(r => {
+    const t = actSafe(r && r.text);
+    if (!t || /^brain\b/i.test(t) || t.indexOf("--") >= 0) return false;
+    const tid = String(r.target || "").toUpperCase();
+    const fromId = String(r.id || "").split(":").pop().toUpperCase();
+    if ((tid && liveIds[tid]) || (fromId && liveIds[fromId])) return false;
+    return !ACT.some(a => actLineText(a) === t);
+  });
+  if (!ACT.length && !ledger.length) {
+    list.innerHTML = '<p class="act-empty">Nada ainda. O que você, o agente ou a rotina diária fizerem aparece aqui.</p>';
+    return;
+  }
+  list.innerHTML = ACT.map((a, i) => {
+    const btn = (a.ok === false && a.next && a.next.label) ? ' <button type="button" class="btn tiny" data-act-next="' + i + '">' + esc(a.next.label) + "</button>" : "";
+    const det = a.detail ? ' <button type="button" class="btn tiny" data-act-det="' + i + '">ver detalhes</button><pre class="act-det" hidden>' + esc(a.detail) + "</pre>" : "";
+    return '<div class="act-line' + (a.ok === false ? " is-bad" : "") + '"><span class="act-txt">' + esc(actLineText(a)) + "</span>" + btn + det + "</div>";
+  }).join("") + ledger.map(r => {
+    const t = actSafe(r.text);
+    const undo = (r.undo === "reopen" && r.target) ? ' <button type="button" class="btn tiny" data-act-undo="' + esc(r.target) + '">Desfazer</button>' : "";
+    return '<div class="act-line"><span class="act-txt">' + esc(t) + "</span>" + undo + "</div>";
+  }).join("");
+}
+function actBump(){
+  if ($("#console") && $("#console").classList.contains("open")) return;
+  conUnread++;
+  const b = $("#conbadge");
+  if (b) { b.textContent = conUnread > 50 ? "50+" : String(conUnread); b.classList.add("on"); }
+}
+function actPush(row){
+  const item = Object.assign({ts: Date.now(), who: "você", ok: true, cause: "", next: null, detail: ""}, row || {});
+  item.text = actSafe(item.text);
+  item.cause = actSafe(item.cause);
+  item.detail = actDetail(item.detail);
+  ACT.unshift(item);
+  if (ACT.length > 80) ACT.pop();
+  actPaint();
+  actBump();
+}
 function conLine(html){
   const out = $("#conout");
-  out.innerHTML += html + "\n";
-  const lines = out.innerHTML.split("\n");                   // buffer limitado: as últimas 300 linhas
-  if (lines.length > 300) out.innerHTML = lines.slice(-300).join("\n");
-  out.scrollTop = 1e6;
-  if (!$("#console").classList.contains("open")) {            // fechado: conta não-lidas na pílula
-    conUnread++; const b = $("#conbadge"); if (b) { b.textContent = conUnread > 50 ? "50+" : conUnread; b.classList.add("on"); } }
+  const plain = actDetail(html);
+  if (!out || !plain) return;
+  const lines = ((out.textContent ? out.textContent + "\n" : "") + plain).split("\n");
+  out.textContent = lines.slice(-300).join("\n");
+}
+function actSample(cmds){
+  const now = Date.now();
+  return (cmds || []).map(c => {
+    const line = actLineText({
+      text: c.text || actDescribe(c.cmd || ""),
+      who: c.who || "você",
+      ok: c.ok !== false,
+      cause: c.cause || "",
+      ts: now - (c.ago || 0),
+      detail: "",
+    });
+    const detail = actDetail(c.detail || "");
+    return {line: line, detail: detail};
+  });
 }
 $("#conx").onclick = () => conToggle(false);
-(function(){ const ci = document.querySelector("#clidot");   // ponto CLI no canto direito do topo
-  if (ci) ci.onclick = () => conToggle(); })();
+(function(){ const ci = document.querySelector("#clidot");
+  if (ci) ci.onclick = () => conToggle(); window.BRAIN_ACT = {describe: actDescribe, detail: actDetail, line: actLineText, sample: actSample, safe: actSafe, paint: actPaint};
+})();
 
 // ── ponte CLI: ./brain serve (127.0.0.1 + token). file:// continua sendo retrato somente-leitura ──
 const SERVE = location.protocol === "http:" && location.hostname === "127.0.0.1";
@@ -189,13 +346,13 @@ function paintLiveStatus(){
   const cm = document.querySelector("#conmode");
   const ci = document.querySelector("#clidot");
   if (LIVE) {
-    if (cm) cm.textContent = "vivo — comandos executam";
+    if (cm) cm.textContent = "ao vivo";
     document.body.classList.add("bridge-live");
-    if (ci) { ci.classList.add("live"); ci.title = "ponte CLI conectada — comandos executam (clique/` para o console)"; }
+    if (ci) { ci.classList.add("live"); ci.title = "atividade — clique ou ` para abrir"; }
   } else {
-    if (cm) cm.textContent = "retrato — comandos só copiam";
+    if (cm) cm.textContent = "só leitura";
     document.body.classList.remove("bridge-live");
-    if (ci) { ci.classList.remove("live"); ci.title = "ponte CLI offline — retrato: comandos são copiados (clique/` para o console)"; }
+    if (ci) { ci.classList.remove("live"); ci.title = "atividade — clique ou ` para abrir"; }
   }
 }
 function handle401(silent){
@@ -204,7 +361,7 @@ function handle401(silent){
   try { localStorage.removeItem(TOK_KEY); } catch (e) {}
   try { sessionStorage.removeItem(TOK_KEY); } catch (e) {}
   paintLiveStatus();
-  if (!silent) toast("sessão expirada — reabra via ./brain render --open ou pelo app Brain");
+  if (!silent) toast("A sessão expirou — reabra o aplicativo Brain.");
 }
 function renderAuthRequired(detail){
   const v = document.getElementById("view");
@@ -212,7 +369,7 @@ function renderAuthRequired(detail){
   const msg = detail || "Esta página precisa do token temporário da ponte local.";
   v.innerHTML = '<section class="panel" data-auth-required="1"><h2>Sessão não autenticada</h2>' +
     '<p>' + esc(msg) + '</p>' +
-    '<p class="muted">Reabra o painel pelo aplicativo <b>Brain</b> (Brain.app) ou rode <code>./brain render --open</code> no terminal.</p></section>';
+    '<p class="muted">Reabra o painel pelo aplicativo <b>Brain</b>.</p></section>';
 }
 async function hydrateShell(){
   try {
@@ -222,11 +379,11 @@ async function hydrateShell(){
       window.BRAIN.refresh(d.model);
       return;
     }
-    renderAuthRequired("Resposta inesperada da ponte — reabra via ./brain render --open ou pelo app Brain.");
+    renderAuthRequired("Resposta inesperada. Reabra o painel pelo aplicativo Brain.");
   } catch (e) {
     renderAuthRequired(e && e.message === "401"
-      ? "Token inválido ou expirado — reabra via ./brain render --open ou pelo app Brain."
-      : "Não foi possível conectar à ponte local — rode ./brain render --open ou abra pelo app Brain.");
+      ? "A sessão expirou. Reabra o painel pelo aplicativo Brain."
+      : "Não foi possível conectar. Reabra o painel pelo aplicativo Brain.");
   }
 }
 window.BRAIN_AUTH = { isLive: () => LIVE, hydrate: hydrateShell, showAuthRequired: renderAuthRequired };
@@ -238,11 +395,8 @@ function copyCmd(cmd){
   t.remove();
 }
 function offlineCmd(cmd){
-  copyCmd(cmd);
-  conOpen();
-  conLine('<span class="dim">$</span> ' + esc(cmd));
-  conLine('<span class="ok">copiado</span> <span class="dim">— rode no terminal (mesma linha que o TUI dispara) · views: brain render</span>');
-  toast("comando copiado — rode no terminal");
+  actPush({text: actDescribe(cmd), ok: false, cause: "O painel está só lendo. Abra o aplicativo Brain para concluir."});
+  toast("Abra o aplicativo Brain para concluir.");
 }
 paintLiveStatus();
 
@@ -372,7 +526,7 @@ document.addEventListener("click", async (ev) => {
   if (!btn) return;
   ev.preventDefault();
   const rel = btn.getAttribute(readBtn ? "data-read" : "data-open");
-  if (!LIVE) { toast("abrir " + rel.split("/").pop() + " precisa da ponte — abra o Brain pelo app (./brain serve)"); return; }
+  if (!LIVE) { toast("Abra o aplicativo Brain para abrir " + rel.split("/").pop() + "."); return; }
   try {
     if (readBtn) {                                    // leitor do Brain (texto); binário abre no aplicativo
       const j = await api("/api/file?rel=" + encodeURIComponent(rel));
@@ -391,25 +545,53 @@ document.addEventListener("click", async (ev) => {
     if (!j.ok) agentToast("arquivo", rel, j.error || "recusado");
   } catch (e) { agentToast("arquivo", rel, "ponte fora do ar"); }
 });
+function actEntity(cmd){
+  const m = String(cmd || "").match(/\b((?:TASK|DEC|WIN|PROP|MSG|PUB|FOCUS|PROC|OPP|ASK|FB)-\d{2,5}|(?:PROJ|GOAL)-\d{1,3}(?:\.\d{1,3})?)\b/i);
+  return m ? m[1].toUpperCase() : "";
+}
 async function serveRun(cmd, onResp){
-  conOpen();
-  conLine('<span class="dim">$</span> ' + esc(cmd));
+  const text = actDescribe(cmd);
+  const target = actEntity(cmd);
   let j;
   try {
     j = await api("/api/cmd", {method: "POST", headers: {"Content-Type": "application/json"},
                               body: JSON.stringify({cmd: cmd})});
-  } catch (e) { conLine('<span class="late">ponte fora do ar — ./brain serve</span>'); if (onResp) onResp(null); return false; }
+  } catch (e) {
+    actPush({text: text, ok: false, target: target, cause: "A ponte local não respondeu.", next: {label: "Tentar de novo", cmd: cmd}});
+    if (onResp) onResp(null);
+    return false;
+  }
   if (onResp) onResp(j);
-  (j.out || []).forEach(l => conLine('<span class="' + (l.startsWith("✓") ? "ok" : "dim") + '">' + esc(l) + "</span>"));
-  if (j.err) conLine('<span class="late">' + esc(j.err.split("\n")[0]) + "</span>");
-  if (j.error) conLine('<span class="late">' + esc(j.error) + "</span>");
-  if (!j.ok) { toast("comando recusado — saída no console"); return false; }
+  conLine(cmd); (j.out || []).forEach(l => conLine(l)); if (j.err) conLine(j.err.split("\n")[0]); if (j.error) conLine(j.error); const detail = [cmd].concat(j.out || [], j.err ? [j.err.split("\n")[0]] : [], j.error ? [j.error] : []).filter(Boolean).join("\n");
+  if (!j.ok) {
+    actPush({text: text, ok: false, target: target, cause: "Não foi possível concluir.", next: {label: "Tentar de novo", cmd: cmd}, detail: detail});
+    toast("Não consegui concluir. A atividade explica o que houve.");
+    return false;
+  }
+  actPush({text: text, ok: true, target: target, detail: detail});
   try {
     const d = await api("/api/data");
     if (window.BRAIN && window.BRAIN.refresh) window.BRAIN.refresh(d.model);
-  } catch (e) { /* views regeneram no próximo brain render */ }
+  } catch (e) { /* views regeneram no próximo render */ }
   return true;
 }
+document.addEventListener("click", e => {
+  const det = e.target.closest && e.target.closest("[data-act-det]");
+  if (det) {
+    const pre = det.parentNode && det.parentNode.querySelector(".act-det");
+    if (pre) pre.hidden = !pre.hidden;
+    return;
+  }
+  const undo = e.target.closest && e.target.closest("[data-act-undo]");
+  if (undo) { runCommand("brain action reopen " + undo.getAttribute("data-act-undo")); return; }
+  const nx = e.target.closest && e.target.closest("[data-act-next]");
+  if (!nx) return;
+  const row = ACT[+nx.getAttribute("data-act-next")];
+  if (!row || !row.next) return;
+  if (row.next.page) { location.hash = "#" + row.next.page; return; }
+  if (typeof row.next.redo === "function") { row.next.redo(); return; }
+  if (row.next.cmd) runCommand(row.next.cmd);
+});
 // fatos do dono levam --by owner — a mesma convenção das linhas que o TUI dispara
 const NEEDS_BY = ["action ", "area ", "decision add", "delivery ", "person ", "process ", "doc ",
   "opportunity add", "opportunity update", "opportunity score", "opportunity status", "opportunity evidence", "plan deliverable"];
@@ -737,7 +919,7 @@ async function obApi(path, body){
   const o = {headers: {"X-Brain-Token": TOK || ""}};
   if (body !== undefined) { o.method = "POST"; o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body); }
   const r = await fetch(path, o);
-  if (r.status === 401) { handle401(); throw new Error("sessão expirada — reabra via ./brain render --open ou pelo app Brain"); }
+  if (r.status === 401) { handle401(); throw new Error("A sessão expirou. Reabra o aplicativo Brain."); }
   let j = {};
   try { j = await r.json(); } catch (e) {}
   if (!r.ok || j.ok === false) throw new Error(j.error || ("erro " + r.status));
@@ -749,9 +931,9 @@ async function obJob(id, onTick){
   for (;;) {
     const j = (await obApi("/api/onboard/job/" + id)).job;
     if (onTick) onTick(j);
-    if (j.status === "stale") throw new Error((j.result && j.result.error) || "tempo esgotado (15 min) — rode `brain doctor --online` no terminal");
+    if (j.status === "stale") throw new Error((j.result && j.result.error) || "Demorou demais (15 min). Abra Saúde para conferir.");
     if (j.status !== "running") return j;
-    if (Date.now() - started >= OB_JOB_TIMEOUT_MS) throw new Error("tempo esgotado (15 min) — rode `brain doctor --online` no terminal");
+    if (Date.now() - started >= OB_JOB_TIMEOUT_MS) throw new Error("Demorou demais (15 min). Abra Saúde para conferir.");
     await new Promise(r => setTimeout(r, 1500));
   }
 }
@@ -1014,7 +1196,7 @@ function memPlan(o){
     const p = reg("llm", (d.llm || {}).provider), a = m.llm_auth || {};
     if (p.subscription) out.push(a.provider === p.key && a.state === "ok" ? {id: "auth", st: "ok", t: "Assinatura autenticada"}
       : p.flow ? {id: "auth", st: "you", t: "Autenticar a assinatura", sub: "botão Autenticar na linha do LLM — a credencial nasce aqui e nunca passa pela tela"}
-        : {id: "auth", st: "you", t: "Login manual no servidor de memória", sub: p.auth_command || p.hint || ""});
+        : {id: "auth", st: "you", t: "Login manual no servidor de memória", sub: (/^brain\b|\bdocker\s/i.test(p.auth_command || "") ? "" : p.auth_command) || p.hint || "O login deste provedor é manual."});
   }
   out.push({id: "write", st: "todo", t: "Gravar a escolha no config/.env e no [memory]", sub: "as chaves ficam no .env (0600) e nunca voltam à tela"});
   out.push(curMode === "none" ? {id: "hs", st: "todo", t: "Subir o servidor de memória (Hindsight)"}
@@ -1186,7 +1368,7 @@ SETUP.memoria = box => {
     // div, não <label>: o rótulo ativa o primeiro controle de dentro — clicar no texto disparava o login
     return '<div class="fld"><span>Assinatura — sem chave de API' + chipA + "</span>" +
       (p.flow ? '<button class="btn" type="button" id="m-auth">' + (mine && a.state === "ok" ? "Reautenticar" : "Autenticar") + "</button>"
-        : (p.auth_command ? "<code>" + esc(p.auth_command) + "</code>" : '<span class="muted">sem login automático nesta instalação</span>')) +
+        : (p.auth_command && !/^brain\b|\bdocker\s/i.test(p.auth_command) ? "<code>" + esc(p.auth_command) + "</code>" : '<span class="muted">o login deste provedor é manual, nesta tela</span>')) +
       "<small>" + (p.flow ? "A credencial nasce aqui mesmo (job narrado) — nunca passa pela tela." : esc(p.hint || "")) + "</small></div>";
   };
   const provFld = slot => {
@@ -1633,7 +1815,7 @@ SETUP.agente = box => {
       '<div><b>Linha de comando (stdio)</b> <button class="btn" type="button" data-copy="cli">Copiar</button><pre>' + esc(sn.cli || "") + "</pre></div>" +
       '<div class="stactions"><span class="stmsg" id="ag-m"></span><button class="btn primary" id="ag-manual">Marcar como configurado manualmente</button></div>';
     const bodyAgent =
-      (manualHint ? '<div id="ag-hint"><b>Receita manual para concluir</b> <button class="btn" type="button" id="ag-copy-hint">Copiar comando</button><pre>' + esc(manualHint) + "</pre></div>" : "") +
+      (manualHint ? '<div id="ag-hint"><b>Não deu para conectar daqui.</b><p class="small">Tente de novo ou escolha outro agente.</p></div>' : "") +
       '<pre class="stlog" id="ag-log" hidden></pre>' +
       '<div class="stactions"><span class="stmsg" id="ag-m"></span><button class="btn primary" id="ag-go">Conectar o canal de leitura</button></div>';
     box.innerHTML = sec("Seu agente de IA",
@@ -1643,7 +1825,7 @@ SETUP.agente = box => {
     const q = s => box.querySelector(s);
     box.querySelectorAll("[data-ag]").forEach(b => b.onclick = () => { picked = b.dataset.ag; manualHint = ""; draw(); });
     box.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => { copyCmd(sn[b.dataset.copy] || ""); toast("snippet copiado"); });
-    if (q("#ag-copy-hint")) q("#ag-copy-hint").onclick = () => { copyCmd(extractCmd(manualHint)); toast("comando copiado"); };
+    if (q("#ag-retry")) q("#ag-retry").onclick = () => { if (q("#ag-go")) q("#ag-go").click(); };
     const manualBtn = q("#ag-manual");
     if (manualBtn) manualBtn.onclick = e => stBusy(e.currentTarget, "salvando…", async () => {
       try {
@@ -1678,7 +1860,7 @@ SETUP.integracoes = box => {
   const gh = SS.keys.GITHUB_TOKEN || {};
   const gk = SS.keys || {};
   const gset = k => gk[k] && gk[k].set;
-  box.innerHTML = sec("Sugestões e bugs do Brain", '<p>Com um token do GitHub, as sugestões que você manda pelo Brain viram issues públicas no repo do framework. Use um token <b>fine-grained</b> de um único repositório, com <b>Issues: Read and write</b> e validade de <b>90 dias</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Criar token fine-grained →</a> Um token clássico <code>public_repo</code> pode escrever código em todo repositório público em que a conta consegue dar push.</p>' +
+  box.innerHTML = sec("Sugestões e bugs do Brain", ghTokenHelp() +
       fld("Token do GitHub", '<input type="password" id="s-gh" autocomplete="off" placeholder="' + (gh.set ? "vazio mantém o atual" : "ghp_…") + '">') +
       '<div class="stactions"><span class="stmsg" id="s-m"></span><button class="btn primary" id="s-save">Salvar</button></div>', stStatus(gh.set).replace("feito", "configurado")) +
     sec("Google — foco na agenda e backup no Drive" + (gset("GOOGLE_REFRESH_TOKEN") ? ' <span class="chip h-em-dia">conectado</span>' : ""),
@@ -1720,9 +1902,45 @@ window.afterRoute = function(view){
   if (location.hash.startsWith("#cfg/saude")) {
     const head = document.querySelector("#view .pagehead");
     if (head && !head.querySelector(".planbtns")) { const row = document.createElement("div"); row.className = "planbtns";
-      const b = document.createElement("button"); b.className = "btn"; b.textContent = "↻ testar online";
-      b.onclick = () => runCommand("brain doctor --online"); row.appendChild(b); head.appendChild(row); }
+      const b = document.createElement("button"); b.className = "btn"; b.textContent = "Ver saúde";
+      b.onclick = () => healthRepair({action: "recheck"}, "Conferi a saúde de novo."); row.appendChild(b); head.appendChild(row); }
+    document.querySelectorAll("#view [data-hact]").forEach(btn => {
+      btn.onclick = () => {
+        const i = +btn.getAttribute("data-hact");
+        const c = (window.BRAIN.M.health || [])[i];
+        const mode = btn.getAttribute("data-hmode");
+        const page = btn.getAttribute("data-hpage") || "";
+        const kind = (c && c.fix && c.fix.kind) || btn.getAttribute("data-hkind") || "";
+        if (kind === "memory_unsynced" || kind === "views_stale" || kind === "fts_stale" || kind === "orphan_bridge_pid" || mode === "render" || mode === "kind")
+          healthRepair({kind: kind || ((c && c.title === "índice") ? "fts_stale" : "views_stale")},
+            kind === "fts_stale" ? "Reindexei a busca" : kind === "memory_unsynced" ? "Sincronizei a memória" : kind === "orphan_bridge_pid" ? "Limpei a sessão antiga" : "Atualizei as telas.");
+        else if (mode === "fix" && c && c.fix) healthFix(c.fix);
+        else if (mode === "schedule") scheduleNightly();
+        else if (page === "update") { const vb = document.getElementById("verbadge"); if (vb) vb.click(); }
+        else if (page) location.hash = "#" + page;
+      };
+    });
+    const allFix = document.getElementById("hfix-all");
+    if (allFix) allFix.onclick = () => healthRepair({}, "Reparei o que era seguro.");
   }
+  document.querySelectorAll("#view [data-need]").forEach(btn => {
+    btn.onclick = ev => {
+      ev.preventDefault();
+      const id = btn.getAttribute("data-id") || "";
+      const kind = btn.getAttribute("data-need");
+      const M = window.BRAIN.M;
+      if (kind === "ask") {
+        const q = (M.questions || []).find(x => x.id === id);
+        if (q) openForm("ask.answer", {id: q.id, text: q.text, item: {options: q.options || []}});
+        else location.hash = "#ask";
+      } else if (kind === "prop-yes" || kind === "prop-no") propQuote(id, kind === "prop-yes");
+      else if (kind === "focus") focusApproveForm();
+      else if (kind === "msg") {
+        const m0 = (M.outbox || []).find(x => x.id === id);
+        if (m0) approveMsgForm(m0); else location.hash = "#outbox";
+      }
+    };
+  });
   wireP0();
   if (LF.key !== lfKey()) { LF.key = lfKey(); LF.draft = null; }   // outra página: o campo aberto não vai junto; os filtros aplicados de cada página ficam
   collectSel();
@@ -2338,7 +2556,7 @@ async function fetchDoc(rel){
   try { return await api("/api/file?rel=" + encodeURIComponent(rel)); } catch (e) { return {ok: false, error: "ponte fora do ar"}; }
 }
 function docBodyHtml(j, d, rel){                       // devolve marca já escapada: esc() nos textos, renderSafeMd() no arquivo
-  if (j.offline) return '<p class="muted">A pré-visualização lê o arquivo pela ponte — abra o Brain pelo app (./brain serve). O chip <b>' +
+  if (j.offline) return '<p class="muted">A pré-visualização lê o arquivo pelo aplicativo Brain. O chip <b>' +
     esc((rel.split(".").pop() || "").toUpperCase()) + "</b> também precisa dela.</p>";
   if (!j.ok) return '<p class="muted">' + esc(j.error || "não consegui ler o arquivo") + "</p>";
   if (j.binary) return '<p class="muted">Sem pré-visualização para .' + esc(rel.split(".").pop() || "") + " — use o chip para abrir no aplicativo do sistema.</p>";
@@ -2395,14 +2613,25 @@ function srcRemoveForm(s){ openForm("watch.remove", {key: s.key}); }
 function isAgentOk(){
   return !!(window.BRAIN && window.BRAIN.M ? window.BRAIN.M.agent_ok : D0.agent_ok);
 }
+const AGENT_DONE = {update: "Atualizei tudo", dump: "Processei a inbox", connect: "Puxei a fonte", brief: "Atualizei o resumo do dia",
+  week: "Montei a semana", gmail: "Li os e-mails", slack: "Li o Slack", drive: "Li o documento", calendar: "Li a agenda",
+  recap: "Fiz o recap", upgrade: "Reconcilei o framework", init: "Fiz a primeira entrevista"};
+function agentSentence(action, arg, what){
+  if (action === "connect" && arg) return "Puxei a fonte «" + arg + "»";
+  return AGENT_DONE[action] || (what ? what.charAt(0).toUpperCase() + what.slice(1) : "O agente trabalhou");
+}
 function agentToast(what, how, why){
-  toast("(agente) " + what + " — rode " + how + " no chat" + (why ? " (" + why + ")" : "; o painel não roda o agente"));
+  const cause = why === "ponte serve desligada" ? "O aplicativo Brain não está aberto."
+    : why === "runner não configurado" ? "Nenhum agente está conectado."
+    : (why || "Não deu para fazer agora.");
+  actPush({text: what || "Pedir ao agente", who: "agente", ok: false, cause: cause,
+    next: why === "runner não configurado" ? {label: "Abrir o agente", page: "cfg/agente"} : null});
+  toast((what || "O agente") + " — " + cause);
 }
 async function runAgent(action, arg, what, how){
   if (!LIVE) { agentToast(what, how, "ponte serve desligada"); return false; }
   if (!isAgentOk()) { agentToast(what, how, "runner não configurado"); return false; }
-  conToggle(true);
-  conLine('<span class="dim">⚡</span> ' + esc(how || ("/" + action + (arg ? " " + arg : ""))));
+  const said = agentSentence(action, arg, what);
   let res;
   try {
     res = await api("/api/agent", {
@@ -2411,47 +2640,45 @@ async function runAgent(action, arg, what, how){
       body: JSON.stringify({action: action, arg: arg || ""}),
     });
   } catch (e) {
-    conLine('<span class="late">ponte fora do ar — ./brain serve</span>');
+    actPush({text: said, who: "agente", ok: false, cause: "A ponte local não respondeu.", next: {label: "Tentar de novo", redo: () => runAgent(action, arg, what, how)}});
     return false;
   }
   if (!res.ok) {
-    const msg = res.error || "falha ao iniciar ação do agente";
-    conLine('<span class="late">' + esc(msg) + "</span>");
-    toast(msg);
+    const msg = res.error || "Não consegui começar.";
+    actPush({text: said, who: "agente", ok: false, cause: actSafe(msg) || "Não consegui começar.", detail: msg});
+    toast("Não consegui começar. A atividade explica o que houve.");
     return false;
   }
-  toast("⚡ " + what + " — executando…");
+  toast(said + " — em andamento");
   let seen = 0, job = null;
+  const detailBuf = [];
   while (true) {
     await new Promise(r => setTimeout(r, 800));
     let jr;
     try {
       jr = await api("/api/agent/job/" + encodeURIComponent(res.id));
     } catch (e) {
-      conLine('<span class="late">perdeu contato com a ponte durante a execução</span>');
-      toast("perdeu contato com a ponte");
+      actPush({text: said, who: "agente", ok: false, cause: "Perdi o contato no meio do caminho.", detail: detailBuf.join("\n")});
+      toast("Perdi o contato com o Brain.");
       return false;
     }
     if (!jr.ok || !jr.job) {
-      conLine('<span class="late">execução do agente não encontrada</span>');
+      actPush({text: said, who: "agente", ok: false, cause: "A execução sumiu antes de terminar."});
       return false;
     }
     job = jr.job;
     const lines = job.lines || [];
-    for (; seen < lines.length; seen++) {
-      const ln = lines[seen];
-      conLine('<span class="' + (ln.startsWith("✓") ? "ok" : "dim") + '">' + esc(ln) + "</span>");
-    }
+    for (; seen < lines.length; seen++) detailBuf.push(lines[seen]);
     if (job.status !== "running") break;
   }
   const ok = job.status === "done" && job.rc === 0;
   if (ok) {
-    conLine('<span class="ok">✓ ' + esc(what) + " concluído</span>");
-    toast("✓ " + what + " concluído");
+    actPush({text: said, who: "agente", ok: true, detail: detailBuf.join("\n")});
+    toast(said);
   } else {
-    const errMsg = "✗ " + what + " falhou (código " + job.rc + ")";
-    conLine('<span class="late">' + esc(errMsg) + "</span>");
-    toast(errMsg);
+    actPush({text: said, who: "agente", ok: false, cause: "Não terminou.", detail: detailBuf.join("\n"),
+      next: {label: "Tentar de novo", redo: () => runAgent(action, arg, what, how)}});
+    toast("Não terminou. A atividade explica o que houve.");
   }
   try {
     const d = await api("/api/data");
@@ -2498,10 +2725,71 @@ function agentArgPrompt(action, title, argLabel, argPh, required){
   inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
   inp.focus();
 }
+async function scheduleNightly(){
+  if (!LIVE) {
+    actPush({text: "Agendar a rotina diária", ok: false, cause: "O aplicativo Brain não está aberto."});
+    toast("Abra o aplicativo Brain para agendar a rotina diária.");
+    return;
+  }
+  try {
+    const r = await obAct("maquina", {noturno: "05:00", comando: false, tui: false, icon: false, framework: false});
+    if (r.job) await obJob(r.job);
+    actPush({text: "Agendei a rotina diária", ok: true});
+    toast("Rotina diária agendada.");
+    try {
+      const d = await api("/api/data");
+      if (window.BRAIN && window.BRAIN.refresh) window.BRAIN.refresh(d.model);
+    } catch (e) {}
+  } catch (e) {
+    actPush({text: "Agendar a rotina", ok: false, cause: "Não consegui agendar agora.", next: {label: "Agendar a rotina", page: "cfg/rotina"}});
+    toast("Não consegui agendar a rotina diária.");
+  }
+}
+async function healthRepair(body, okText){
+  body = body || {};
+  if (body.action === "schedule") { scheduleNightly(); return; }
+  const label = body.action === "recheck" ? "Ver saúde" : "Reparar";
+  if (body.action === "recheck") {
+    if (!LIVE) {
+      actPush({text: label, ok: false, cause: "O aplicativo Brain não está aberto."});
+      return;
+    }
+    runCommand(["brain", "doctor", "--online"].join(" "));
+    return;
+  }
+  if (!LIVE) {
+    actPush({text: label, ok: false, cause: "O aplicativo Brain não está aberto."});
+    toast("Abra o aplicativo Brain para continuar.");
+    return;
+  }
+  const known = {fts_stale: 1, views_stale: 1, memory_unsynced: 1, orphan_bridge_pid: 1};
+  const kind = body.kind || "";
+  if (kind && !known[kind]) {
+    actPush({text: label, ok: false, cause: "Esse aviso não tem reparo automático."});
+    return;
+  }
+  try {
+    const j = await api("/api/health/fix", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(kind ? {kind: kind} : {})});
+    if (!j || !j.ok) {
+      actPush({text: label, ok: false, cause: (j && j.error) || "Não consegui reparar agora."});
+      toast("Não consegui reparar.");
+      return;
+    }
+    if (j.health && window.BRAIN && window.BRAIN.M) window.BRAIN.M.health = j.health;
+    actPush({text: okText || "Reparei o que era seguro", ok: true});
+    toast(okText || "Pronto.");
+    if (window.BRAIN && window.BRAIN.route && String(location.hash).indexOf("saude") >= 0) window.BRAIN.route();
+  } catch (e) {
+    actPush({text: label, ok: false, cause: "A ponte local não respondeu."});
+    toast("Não consegui falar com o Brain.");
+  }
+}
 function healthFix(fix){
+  if (!fix) return;
   if (fix.agent === "dump") runAgent("dump", "", "processar a inbox", "/dump");
   else if (fix.agent === "connect") runAgent("connect", fix.key, "puxar " + fix.key, "/connect " + fix.key);
-  else if (fix.sys) toast("agendar o noturno: no terminal, “schedule install --time 05:00” (pelo ./brain)");
+  else if (fix.sys) scheduleNightly();
   else if (fix.page) location.hash = "#" + fix.page;
 }
 function toggleAllParam(){
@@ -2708,7 +2996,7 @@ function ctxKeys(k){
       return true; }
     return false; }
   if (h.startsWith("#cfg/saude")) {
-    if (k === "o") { runCommand("brain doctor --online"); return true; }   // re-check ao vivo; a régua da página é do render
+    if (k === "o") { healthRepair({action: "recheck"}, "Conferi a saúde de novo."); return true; }
     if (k === "f") { const id = selId() || ""; const c = id.startsWith("health:") ? (M.health || [])[+id.slice(7)] : null;
       if (!c) needSel(); else if (!c.fix) toast("sem correção automática para este aviso"); else healthFix(c.fix);
       return true; }
@@ -2737,7 +3025,7 @@ function helpOverlay(){
     ["j k ↑ ↓", "mover na lista · enter abre a ficha"],
     ["[ ] ← → (h l)", "aba anterior / próxima"],
     ["T", "alterna só abertas ↔ todas (Tarefas, Perguntas, Mensagens, Sugestões)"],
-    ["`", "console da ponte (abre/fecha)"],
+    ["`", "atividade (abre/fecha)"],
     ["?", "esta ajuda"],
     ["? (dentro do ICE)", "metodologia de pontuação — as notas com critério e regras"],
     ["padrão em todas as telas", ""],
@@ -2762,7 +3050,7 @@ function helpOverlay(){
     ["Portfólio · Matriz", ""], ["s", "status"], ["i", "ICE"],
     ["Portfólio · Documentos", ""], ["L", "ligar"], ["d", "desligar"], ["enter", "abrir"],
     ["Configurações · Memória", ""], ["s", "trocar provedor"],
-    ["Configurações · Saúde", ""], ["f", "corrigir o aviso selecionado"], ["o", "testar online (doctor --online)"],
+    ["Configurações · Saúde", ""], ["f", "corrigir o aviso selecionado"], ["o", "conferir a saúde de novo"],
     ["Outros n", ""], ["n", "nota (Início) · rascunhar msg · nova decisão · nova entrega · nova pessoa · novo processo · nova área"],
     ["Pessoas / fichas", ""], ["e", "editar pessoa"], ["a", "alias"], ["R", "quem é…?"],
     ["Goals e projetos (colunas)", ""], ["← →", "coluna anterior / próxima (→ na coluna de entregáveis entra nos arquivos)"], ["↑ ↓ j k", "item anterior / próximo na coluna"],
@@ -2936,7 +3224,7 @@ function renderKeyBar(){
 }
 
 // ── arrastar arquivo ou pasta para a inbox (ponte ./brain serve) ─────────
-const INBOX_OFFLINE_MSG = "Ponte CLI inativa — rode ./brain serve para arrastar arquivos para o painel, ou salve direto em vault/RAW/inbox/.";
+const INBOX_OFFLINE_MSG = "O aplicativo Brain não está aberto. Abra o Brain para arrastar arquivos, ou salve direto na inbox.";
 const INBOX_SKIP = new Set([".DS_Store", ".keep.md"]);
 let inboxDragDepth = 0;
 
@@ -3060,7 +3348,7 @@ function ensureInboxDropOverlay(){
   } else {
     ov.innerHTML =
       '<div class="inbox-drop-offline" role="status">' +
-      "<strong>Ponte CLI inativa</strong>" +
+      "<strong>Brain fechado</strong>" +
       "<span>" + esc(INBOX_OFFLINE_MSG) + "</span></div>";
   }
   document.body.appendChild(ov);
@@ -3142,6 +3430,7 @@ async function handleInboxDrop(mode, entries, fallbackFiles, rejected){
     const emptyMsg = "Nenhum arquivo válido para enviar à inbox" +
       (rejected.length ? " (ignorados: " + rejected.join(", ") + ")" : "") + ".";
     conLine('<span class="dim">' + esc(emptyMsg) + "</span>");
+    actPush({text: "Não enviei nada para a inbox", ok: false, cause: emptyMsg});
     toast(emptyMsg, 4000);
     return;
   }
@@ -3161,13 +3450,13 @@ async function handleInboxDrop(mode, entries, fallbackFiles, rejected){
       r = await fetch("/api/inbox", {method: "POST", headers: {"X-Brain-Token": TOK || ""}, body: fd});
       if (r.status === 401) {
         handle401();
-        conLine('<span class="late">✗ sessão expirada — reabra via ./brain render --open</span>');
+        conLine("A sessão expirou. Reabra o aplicativo Brain.");
         return;
       }
       try { j = await r.json(); } catch (e) {}
     } catch (err) {
       failed.push(item.file.name);
-      conLine('<span class="late">✗ ' + esc(item.file.name) + ": ponte fora do ar — ./brain serve</span>");
+      conLine(item.file.name + " não entrou. Abra o aplicativo Brain e tente de novo.");
       continue;
     }
     if (r.ok && j && j.ok) {
@@ -3197,6 +3486,12 @@ async function handleInboxDrop(mode, entries, fallbackFiles, rejected){
     (rejected.length ? " · ignorados: " + rejected.join(", ") : "") +
     (failed.length ? " · falhas: " + failed.join(", ") : "");
   conLine('<span class="' + (uploaded.length ? "ok" : "late") + '">' + esc(summary) + "</span>");
+  actPush({
+    text: uploaded.length ? ("Enviei " + uploaded.length + " arquivo(s) para a inbox") : "Não consegui enviar para a inbox",
+    ok: !!uploaded.length && !failed.length,
+    cause: failed.length ? (failed.length + " arquivo(s) não entrou") : "",
+    detail: summary,
+  });
   if (searchIncomplete)
     conLine('<span class="dim">busca no disco incompleta (muitos arquivos) — conferia e apagava só o que achou</span>');
   if (mode === "move" && stillFallback.length && uploaded.length) {
@@ -3340,7 +3635,7 @@ function inboxDupesDialog(groups){
           body: JSON.stringify({inbox_name: g.inboxName, paths: picked[gi]})});
         if (r.status === 401) {
           handle401();
-          conLine('<span class="late">✗ sessão expirada — reabra via ./brain render --open</span>');
+          conLine("A sessão expirou. Reabra o aplicativo Brain.");
           close();
           return;
         }
@@ -3681,8 +3976,8 @@ OBV.agente = () => {
         '<div class="slot"><div class="sh"><span>Linha de comando (stdio)</span><span class="spacer"></span><button class="btn sm" type="button" data-copy="cli">Copiar</button></div><pre style="' + preStyle + '">' + esc(sn.cli || "") + "</pre></div>" +
       "</div>" : "") +
       '<div class="slot ' + (obAgentHint ? "" : "hidden") + '" id="ag-hint">' +
-        '<div class="sh"><span>Receita manual para concluir</span><span class="spacer"></span><button class="btn sm" type="button" id="ag-copy-hint">Copiar comando</button></div>' +
-        '<pre id="ag-hint-txt" style="' + preStyle + '">' + esc(obAgentHint || "") + "</pre>" +
+        '<div class="sh"><span>Não deu para conectar daqui</span></div>' +
+        '<p class="sub">Tente de novo ou escolha outro agente.</p>' +
       "</div>" +
       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px">' +
         (isOther
@@ -4293,12 +4588,7 @@ OBV.chaves = () => {
   obSet(obHead("Conexões", "Chaves e portas", "Nada aqui é obrigatório. As chaves ficam só no seu computador e nunca aparecem de novo na tela.") +
     '<div class="card">' +
       "<h2>Sugestões e bugs do Brain " + (k.GITHUB_TOKEN.set ? '<span class="pill ok" style="margin-left:6px">configurado</span>' : "") + "</h2>" +
-      '<p class="sub">Com um token do GitHub, as sugestões que você mandar pelo Brain viram issues públicas no repositório do projeto.</p>' +
-      '<ol class="howto" style="margin:4px 0 12px;padding-left:20px;color:var(--muted)">' +
-        '<li>Crie um token <b>fine-grained</b> só para o repositório do framework, com permissão <b>Issues: Read and write</b> e validade de <b>90 dias</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Abrir a página de token fine-grained</a>.</li>' +
-        "<li>Um token clássico com escopo <b>public_repo</b> pode escrever código em todo repositório público em que a conta consegue dar push. O Brain só publica issues neste repositório; se usar o clássico, escolha uma validade de 90 dias.</li>" +
-        "<li>Role até o fim e clique em <b>Generate token</b>; depois cole o valor abaixo.</li>" +
-      "</ol>" +
+      ghTokenHelp() +
       '<label class="f" style="margin:0"><span>Token do GitHub (GITHUB_TOKEN)</span><input type="password" id="gh" placeholder="' + (k.GITHUB_TOKEN.set ? "deixe vazio para manter o atual" : "ghp_… (clássico, escopo public_repo)") + '" autocomplete="off"></label>' +
     "</div>" +
     '<div class="card">' +
@@ -4459,7 +4749,7 @@ OBV.planejamento = () => {
         const li = document.createElement("li"); li.innerHTML = "<span>" + esc(f.name) + "</span><span><i class='spin'></i></span>"; $("#files").appendChild(li);
         try {
           const r = await fetch("/api/onboard/upload", {method: "POST", headers: {"X-Brain-Token": TOK || "", "X-File-Name": encodeURIComponent(f.name)}, body: f});
-          if (r.status === 401) { handle401(); throw new Error("sessão expirada — reabra via ./brain render --open"); }
+          if (r.status === 401) { handle401(); throw new Error("A sessão expirou. Reabra o aplicativo Brain."); }
           const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || "falhou");
           obUploads.push({name: j.name}); li.lastChild.textContent = "✓ recebido";
         } catch (e) { li.lastChild.textContent = "✗ " + e.message; }
@@ -4679,7 +4969,7 @@ window.exitOnboarding = exitOnboarding;
       return '<div class="news-log-line ' + cls + '">' + esc(pref + ln) + "</div>";
     });
     if (status === "error" && diverged) {
-      rows.push('<div class="news-log-line err">✗ Dica: rode o comando `update --rebase` no terminal.</div>');
+      rows.push('<div class="news-log-line err">✗ As alterações locais divergiram. Abra o aplicativo Brain para resolver.</div>');
     }
     log.innerHTML = rows.join("");
     log.scrollTop = log.scrollHeight;
@@ -4689,8 +4979,8 @@ window.exitOnboarding = exitOnboarding;
     const cmd = (back && back.dataset.cliCmd) || "";
     const fb = document.getElementById("newsfb");
     const done = () => {
-      if (fb) fb.textContent = "Comando copiado";
-      toast("Comando copiado");
+      if (fb) fb.textContent = "Abra o aplicativo Brain para atualizar.";
+      toast("Abra o aplicativo Brain para atualizar.");
     };
     if (!cmd) return;
     if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -4760,7 +5050,9 @@ window.exitOnboarding = exitOnboarding;
     if (!trg) return;
     e.preventDefault();
     if (!LIVE) {
-      copyUpdateCmd();
+      const fbOff = document.getElementById("newsfb");
+      if (fbOff) fbOff.textContent = "Abra o aplicativo Brain para atualizar.";
+      toast("Abra o aplicativo Brain para atualizar.");
       return;
     }
     const back = document.getElementById("newsback");

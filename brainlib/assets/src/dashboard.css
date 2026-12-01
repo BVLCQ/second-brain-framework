@@ -184,7 +184,7 @@ tbody tr.src-problem:hover td{background:color-mix(in srgb,var(--riskbg) 55%,tra
 .cols-ov-bar{display:flex;gap:10px;align-items:center;margin:0 0 8px;min-height:30px}
 .cols-ov .kpi small{display:block;color:var(--muted);font-size:11.5px}
 .col{background:var(--chip);border-radius:var(--r);padding:10px;min-height:120px}
-.col h2, .col h3{margin:2px 4px 10px;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;font-weight:700;
+.col > h2, .col > h3{margin:2px 4px 10px;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;font-weight:700;
   display:flex;justify-content:space-between;align-items:center}
 .col .count{background:var(--panel);border-radius:999px;padding:0 8px;font-size:11.5px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:8px;box-shadow:var(--shadow);
@@ -192,7 +192,7 @@ tbody tr.src-problem:hover td{background:color-mix(in srgb,var(--riskbg) 55%,tra
 .card:hover{transform:translateY(-1px);box-shadow:var(--shadow-lg)}
 .card.is-late{border-left:3px solid var(--risk)}
 .card header{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.card-title{font-weight:600;margin:5px 0 3px;font-size:14px}
+.card-title{font-weight:600;margin:5px 0 3px;font-size:14px;text-transform:none;letter-spacing:0;color:var(--ink)}
 /* #98: <small> explícito na escala fechada — sem isto o UA aplica 13,33×0,833 e cada pai gera um tamanho
    diferente (11,11px no pill do console, 11,67px no card de goal) */
 small{font-size:11.5px}
@@ -214,7 +214,7 @@ body.bridge-live .card .qa{display:flex}
 .pf-kanban{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(196px,1fr);gap:12px;align-items:start;overflow-x:auto;padding-bottom:8px}
 .pf-kanban.lat-row{grid-auto-columns:minmax(280px,1fr);margin-top:12px}
 .pf-col.lat{background:transparent;border:1px dashed var(--line);opacity:.9}
-.pf-col.lat h2, .pf-col.lat h3{color:var(--muted)}
+.pf-col.lat > h2, .pf-col.lat > h3{color:var(--muted)}
 .pf-card.is-sug{border-left:3px solid var(--sug)}
 a.card{display:block;color:var(--ink)}
 a.card:hover{text-decoration:none;border-color:var(--accent)}
@@ -389,14 +389,15 @@ details summary{cursor:pointer}details summary:hover{color:var(--accent)}
 .pal-confirm .row{display:flex;gap:8px;justify-content:flex-end;align-items:center}
 .pal-confirm .note-s{font-size:11.5px;color:var(--muted);margin-right:auto}
 
-/* ── console da ponte ── */
+/* ── gaveta Atividade (no lugar do console cru) ── */
 .console{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:80;background:var(--panel);border-left:1px solid var(--line);
   box-shadow:var(--console-shadow);transform:translateX(100%);transition:transform .18s ease;width:min(420px,92vw);display:flex;flex-direction:column}
 .console.open{transform:translateX(0)}
 .console header{display:flex;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12.5px;font-weight:650}
 .console header .dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
 .console header .x{margin-left:auto;cursor:pointer;color:var(--muted);border:0;background:none;font-size:16px;min-width:24px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px}
-.console pre{margin:0;padding:10px 16px;overflow-y:auto;flex:1;min-height:0;font:12.5px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;scrollbar-width:thin}
+.console pre{margin:0;padding:10px 16px;overflow:auto;flex:1;min-height:0;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;color:var(--muted)}
+.health-tools{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap}
 .toprow{display:flex;justify-content:flex-end;align-items:center;padding:10px 14px 0;gap:10px}
 .clidot{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel);
   border-radius:999px;padding:5px 11px;cursor:pointer;font:600 12.5px/1 inherit;color:var(--muted);position:relative;z-index:90;
@@ -409,6 +410,25 @@ body.con-open .clidot{display:none}
   font-size:10.5px;font-weight:700;line-height:1;padding:2px 6px;display:none}
 .clidot .conbadge.on{display:inline-block}
 .console .ok{color:var(--ok)}.console .err{color:var(--risk)}.console .dim{color:var(--muted)}
+.act-list{margin:0;padding:8px 14px 16px;overflow:auto;flex:1;min-height:0}
+.act-line{padding:8px 2px;border-bottom:1px solid var(--line2);font-size:14px;line-height:1.45}
+.act-line .btn{margin:6px 6px 0 0}
+.act-empty{color:var(--muted);font-size:14px;margin:8px 2px}
+.act-det{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--bg);color:var(--muted);font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap}
+.cockpit{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(260px,.85fr);gap:16px;align-items:start}
+.cockpit-side .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cockpit-goals{margin-top:16px}
+.need{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.need-body{min-width:0;flex:1}
+.need-title{display:block;font-size:14px;font-weight:600;color:var(--ink);margin:0 0 4px}
+.need:not(.is-full) .need-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.need-why,.need-ev,.need-if,.need-text{margin:0 0 4px;font-size:14px;color:var(--ink)}
+.need-text{white-space:pre-wrap}
+.need-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.need.is-full{background:color-mix(in srgb, var(--accent) 7%, transparent);border-radius:10px;padding:8px}
+.need.is-full .need-title{display:block;-webkit-line-clamp:unset;overflow:visible}
+.health-row{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.health-row .hact{margin-left:auto}
 
 /* toast */
 .toast{position:fixed;bottom:22px;left:50%;transform:translate(-50%,80px);background:var(--ink);color:var(--bg);
@@ -421,7 +441,7 @@ body.con-open .clidot{display:none}
   .shell{grid-template-columns:1fr}
   aside.side{position:fixed;left:-260px;width:240px;z-index:60;transition:left .2s ease;box-shadow:var(--shadow-lg)}
   aside.side.open{left:0}
-  .kanban{grid-template-columns:1fr 1fr}.g2{grid-template-columns:1fr}
+  .kanban{grid-template-columns:1fr 1fr}.g2,.cockpit{grid-template-columns:1fr}
   main.col{padding:16px 14px 120px}
   .kbd-bar{left:0;flex-wrap:wrap;gap:4px 8px}
   #burger{display:inline-flex}
@@ -816,7 +836,7 @@ h3.fl-gh{display:flex;justify-content:flex-start;align-items:center;gap:6px;marg
 .cols-empty{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:12.5px;padding:8px 10px;border:1px dashed var(--line);border-radius:9px}
 .cols-det{padding:14px 16px 18px}
 .cols-dh{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}
-.cols-dh h2{width:100%;margin:2px 0 0;font-size:20px;line-height:1.25;text-transform:none;letter-spacing:-.01em;color:var(--ink);font-weight:700}   /* main.col herda `.col h2` (maiúsculas) */
+.cols-dh h2{width:100%;margin:2px 0 0;font-size:20px;line-height:1.25;text-transform:none;letter-spacing:-.01em;color:var(--ink);font-weight:700}
 .cols-dh .chip{order:3}
 .cols-k{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);display:inline-flex;gap:6px;align-items:center}
 .cols-k .idchip{text-transform:none;letter-spacing:0}
