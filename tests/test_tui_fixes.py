@@ -138,7 +138,7 @@ class TuiFixesTest(unittest.IsolatedAsyncioTestCase):
             await pilot.pause(0.2)
             logged: list[tuple[str, str]] = []
 
-            def fake_run(_inst, args, timeout=300):
+            def fake_run(_inst, args, timeout=300, env_extra=None):
                 if args == ["render"]:
                     return bridge.Result(["render"], 1, "", "Traceback…\nValueError: boom")
                 return bridge.Result(args, 0, "ok", "")
