@@ -186,6 +186,38 @@ def _result(ok: bool, code: str, detail: str = "") -> dict:
     }
 
 
+
+def _free_port() -> int | None:
+    import socket
+    for port in range(8889, 8900):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    return None
+
+
+def _start_on_free_port(brain, ui) -> dict:
+    """8888 ocupada: sobe o mesmo servidor numa porta livre e aponta [memory].url para ela."""
+    from . import config, setup
+    port = _free_port()
+    if port is None:
+        return {"ok": False, "code": "port_busy"}
+    import os
+    os.environ["HINDSIGHT_API_PORT"] = str(port)
+    mem = brain.inst.cfg["memory"]
+    mode = "full" if mem.get("extract") else "embed"
+    env = brain.inst.env_file if brain.inst.env_file.exists() else None
+    url = f"http://127.0.0.1:{port}"
+    if not setup.compose_up(mode, ui, env_file=env) or not setup.wait_hindsight(url, 30):
+        return {"ok": False, "code": "port_busy"}
+    config.set_keys(brain.inst, "memory", {"url": url})
+    brain.inst.cfg.setdefault("memory", {})["url"] = url
+    return {"ok": True}
+
+
 def _default_stages() -> dict:
     """Etapas reais. Os testes passam as suas no lugar."""
     from . import setup
@@ -193,15 +225,20 @@ def _default_stages() -> dict:
     def _install(brain, code: str) -> dict:
         ui = setup._SayOnly()
         if code == "lmstudio_model_missing":
-            ok = setup.lmstudio_ensure(ui)
+            ok = setup.lmstudio_ensure(ui, cfg=brain.inst.cfg)
         else:
             ok = setup.docker_ensure(ui)
+            if ok and code in ("disk_full", "download_interrupted"):
+                mem = brain.inst.cfg["memory"]
+                mode = "full" if mem.get("extract") else "embed"
+                env = brain.inst.env_file if brain.inst.env_file.exists() else None
+                ok = setup.compose_up(mode, ui, env_file=env)
         return {"ok": bool(ok)}
 
     def _start(brain, code: str) -> dict:
         ui = setup._SayOnly()
         if code == "port_busy":
-            return {"ok": False, "code": "port_busy"}
+            return _start_on_free_port(brain, ui)
         if not setup.docker_available():
             if not setup.docker_ensure(ui):
                 return {"ok": False, "code": "runtime_stopped"}

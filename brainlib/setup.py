@@ -1305,7 +1305,7 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
             ui.say("✓ Hindsight recriado com os provedores escolhidos")
             _recreate_mark(brain).unlink(missing_ok=True)
     if mode == "embed":
-        if mem["embeddings_provider"] == "local" and not lmstudio_up():
+        if mem["embeddings_provider"] == "local" and not lmstudio_up(brain.inst.cfg):
             from . import memory_heal as _heal
             ui.say("⚠ " + _heal.text("lmstudio_model_missing"))
         memory._apply_mode(brain, "embed")

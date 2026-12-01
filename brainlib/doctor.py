@@ -113,14 +113,14 @@ def _lms_machine_check(cfg: dict, out: list) -> None:
                                          "configura (instalador oficial, embeddings locais)"))
 
 
-def _lms_embeddings_item(label: str, mem_mode: str) -> dict:
+def _lms_embeddings_item(label: str, mem_mode: str, cfg: dict | None = None) -> dict:
     """Item do slot Embeddings quando o provedor é `local`. No full o LLM segue na nuvem — o egresso é
     dito aqui — e o contêiner morre no boot sem o LM Studio: o estado real da máquina decide ok/warn."""
     from . import setup
     where = "embeddings local; o LLM continua na nuvem" if mem_mode == "full" else "local, sem chave"
-    state = setup.lmstudio_state()
+    state = setup.lmstudio_state(cfg=cfg)
     if state == "up":
-        return _c("ok", "memória · embeddings", f"{label} ({where}) — LM Studio respondendo em :1234")
+        return _c("ok", "memória · embeddings", f"{label} ({where}) — LM Studio respondendo em {setup.lmstudio_address(cfg)}")
     why = "instalado com o servidor desligado" if state == "installed" else "ausente"
     return _c("warn", "memória · embeddings",
               f"{label} ({where}) — LM Studio {why}: o Hindsight não sobe sem ele; "
@@ -550,7 +550,7 @@ def checks(brain, online: bool = False, probe_agent: bool = False, docker_probe=
         emb_p = _prov.PROVIDERS["embeddings"].get(emb_prov)
         if emb_prov == "local" or (emb_p and not emb_p.get("key_env")):
             if mem_mode == "full":
-                out.append(_lms_embeddings_item(emb_s["label"], mem_mode))
+                out.append(_lms_embeddings_item(emb_s["label"], mem_mode, cfg))
             else:
                 out.append(_c("ok", "memória · embeddings", f"{emb_s['label']} (local, sem chave)"))
         elif emb_p is None:
