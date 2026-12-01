@@ -261,7 +261,7 @@ def docker_ensure(ui, run=_run, which=shutil.which, fetch=None,
             brew = which("brew")
             if not brew:
                 ui.say("✗ sem Homebrew para instalar o OrbStack — instale o Homebrew (brew.sh) "
-                       "ou o OrbStack (orbstack.dev) e volte ao passo Memória")
+                       "ou o OrbStack (orbstack.dev) e rode `brain setup --only memoria` de novo")
                 return False
             ui.say("instalando o OrbStack pelo Homebrew (cask oficial — baixa o app)…")
             code, out = run([brew, "install", "--cask", "orbstack"], timeout=1800)
@@ -275,7 +275,8 @@ def docker_ensure(ui, run=_run, which=shutil.which, fetch=None,
         if code != 0:
             code, out = run(["open", "-a", "OrbStack"], timeout=60)
         if code != 0 and not docker_available():
-            ui.say(f"✗ não consegui subir o OrbStack: {out[:200]} — abra o app uma vez e volte ao passo Memória")
+            ui.say(f"✗ não consegui subir o OrbStack: {out[:200]} — abra o app uma vez e rode "
+                   "`brain setup --only memoria` de novo")
             return False
     elif util.on_linux():
         if not installed:
@@ -287,13 +288,13 @@ def docker_ensure(ui, run=_run, which=shutil.which, fetch=None,
                 err = _fetch_verified(DOCKER_INSTALL_URL, script, "docker",
                                       timeout=120, fetch=fetch, pins=pins)
                 if err:
-                    ui.say(f"✗ não consegui baixar/verificar o instalador do runtime de contêiner ({err}). "
-                           "Instale pelo site oficial e volte ao passo Memória.")
+                    ui.say(f"✗ não consegui baixar/verificar o instalador do Docker ({err}) — manual: "
+                           "curl -fsSL https://get.docker.com | sh")
                     return False
                 code, out = run(["sh", str(script)], timeout=1800)
             if code != 0:
-                ui.say(f"✗ instalação do runtime de contêiner falhou: {out[:200]}. "
-                       "Instale pelo site oficial e volte ao passo Memória.")
+                ui.say(f"✗ instalação do Docker falhou: {out[:200]} — manual: "
+                       "curl -fsSL https://get.docker.com | sh")
                 return False
             ui.say("✓ Docker Engine instalado")
         ui.say("subindo o daemon do Docker…")
@@ -301,7 +302,8 @@ def docker_ensure(ui, run=_run, which=shutil.which, fetch=None,
         if code != 0:
             code, out = run(["service", "docker", "start"], timeout=60)
         if code != 0 and not docker_available():
-            ui.say(f"✗ o serviço de contêiner não subiu: {out[:200]}. Abra o aplicativo do runtime e volte ao passo Memória.")
+            ui.say(f"✗ daemon não subiu: {out[:200]} — `sudo systemctl start docker` (ou "
+                   "`sudo service docker start`) e rode `brain setup --only memoria` de novo")
             return False
     else:
         ui.say("✗ plataforma sem runtime de contêiner suportado — no Windows, use o Brain "
@@ -312,7 +314,7 @@ def docker_ensure(ui, run=_run, which=shutil.which, fetch=None,
             break
         time.sleep(2)
     if not docker_available():
-        ui.say("✗ o runtime de contêiner não respondeu — veja o aplicativo no sistema")
+        ui.say("✗ o runtime não respondeu ao `docker version` — veja o app/daemon no sistema")
         return False
     ui.say("✓ runtime de contêiner no ar")
     return True
@@ -345,7 +347,7 @@ def compose_up(mode: str, ui: ConsoleUI, env_file: Path | None = None) -> bool:
     cmd += ["up", "-d"]
     code, out = _run(cmd, cwd=FRAMEWORK, timeout=300)
     if code != 0:
-        ui.say(f"✗ não consegui subir o servidor de memória: {out[:300]}")
+        ui.say(f"✗ docker compose falhou: {out[:300]}")
         return False
     return True
 
@@ -488,7 +490,7 @@ def lmstudio_ensure(ui, model: str = "", run=_run, which=shutil.which,
             err = _fetch_verified(LMS_INSTALL_URL, script, "lmstudio", fetch=fetch, pins=pins)
             if err:
                 ui.say(f"✗ não consegui baixar/verificar o instalador do LM Studio ({err}) — baixe em "
-                       "https://lmstudio.ai e volte ao passo Memória")
+                       "https://lmstudio.ai e rode `brain setup --only memoria` de novo")
                 return False
             code, out = run(["bash", str(script)], timeout=900)
             if code != 0:
@@ -497,7 +499,7 @@ def lmstudio_ensure(ui, model: str = "", run=_run, which=shutil.which,
         bin_ = lms_bin(which)
         if bin_ is None:
             ui.say("✗ o `lms` não apareceu depois da instalação — abra o LM Studio uma vez e "
-                   "volte ao passo Memória")
+                   "rode `brain setup --only memoria` de novo")
             return False
         ui.say("✓ LM Studio instalado" if not installed else "✓ CLI do LM Studio instalado")
     if not lmstudio_up():
@@ -1072,7 +1074,10 @@ def _auth_claude_token(brain, ui) -> bool:
         return False
     set_env(brain.inst, {"HINDSIGHT_API_LLM_API_KEY": m.group(0)})
     ui.say("✓ token gravado no config/.env (HINDSIGHT_API_LLM_API_KEY, 0600) — nunca volta para a tela")
-    ui.say("  o servidor de memória será recriado com essa chave no passo Memória")
+    from . import memory
+    _full = " -f services/compose.full.yaml" if memory.mode(brain.inst.cfg["memory"]) == "full" else ""
+    ui.say(f"  para valer no servidor: docker compose -f services/compose.yaml{_full} "
+           "--env-file config/.env up -d")
     return True
 
 
@@ -1114,7 +1119,7 @@ def _auth_xai_device(brain, ui) -> bool:
     if mode == "full" and not _local_emb_preflight(brain, ui, mode):
         return False                        # o login não sobe um contêiner que morreria sem o LM Studio
     if not compose_up(mode, ui, env_file=env_file) or not wait_hindsight(mem["url"], 120):
-        ui.say(f"✗ o servidor de memória não respondeu em {mem['url']}. Volte ao passo Memória para tentar de novo.")
+        ui.say(f"✗ Hindsight não respondeu em {mem['url']} — veja `docker logs hindsight`")
         return False
     ui.say("iniciando o login — abra a URL acima no navegador e aprove com a sua conta xAI")
     code = _stream_exec(["docker", "exec", "hindsight", "/app/api/.venv/bin/python", "-m",
@@ -1180,7 +1185,8 @@ def _local_emb_preflight(brain, ui, mode: str, *, provider: str | None = None) -
         return True
     ui.say("✗ full com embeddings local precisa do LM Studio no ar (servidor em :1234 e o modelo bge-m3) antes de "
            "subir o contêiner — sem ele o Hindsight morre no boot. Nada foi recriado. Resolva o que está narrado "
-           "acima e volte ao passo Memória, ou escolha embeddings de nuvem na mesma tela.")
+           "acima e rode `brain setup --only memoria` de novo (ou volte aos embeddings de nuvem: "
+           "`brain memory providers set embeddings --provider fireworks --key …`)")
     return False
 
 
@@ -1201,7 +1207,7 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
         ui.say("Docker/OrbStack — o Brain instala e sobe sozinho:")
         if not docker_ensure(ui):
             ui.say("⚠ runtime de contêiner indisponível e Hindsight fora do ar — o que faltou "
-                   "está narrado acima. Volte ao passo Memória para tentar de novo. Os demais passos seguem.")
+                   "está narrado acima; `brain setup --only memoria` tenta de novo. Os demais passos seguem.")
             if not ui.interactive:
                 return
     gate = ""
@@ -1231,23 +1237,25 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
             code=4,
         )
     if health is None:
-        ui.say("subindo o servidor de memória…")
+        ui.say("subindo o Hindsight (docker compose)…")
         if compose_up(mode, ui, env_file=env_file) and not wait_hindsight(url, 120):
-            ui.say(f"✗ o servidor de memória não respondeu em {url}. Volte ao passo Memória para tentar de novo.")
+            ui.say(f"✗ Hindsight não respondeu em {url} — veja `docker logs hindsight`")
             return
         ui.say("✓ Hindsight no ar")
         _recreate_mark(brain).unlink(missing_ok=True)
     elif env_changed:
         ui.say("recriando o Hindsight com os provedores do config/.env…")
         if compose_up(mode, ui, env_file=env_file) and not wait_hindsight(url, 120):
-            ui.say("⚠ não consegui recriar o servidor de memória. Volte ao passo Memória para tentar de novo.")
+            ui.say("⚠ recriação falhou — rode você: docker compose -f services/compose.yaml "
+                   + ("-f services/compose.full.yaml " if mode == "full" else "")
+                   + "--env-file config/.env up -d")
         else:
             ui.say("✓ Hindsight recriado com os provedores escolhidos")
             _recreate_mark(brain).unlink(missing_ok=True)
     if mode == "embed":
         if mem["embeddings_provider"] == "local" and not lmstudio_up():
-            ui.say("⚠ LM Studio ainda não responde em :1234 — o que faltou está narrado acima. "
-                   "Volte ao passo Memória para tentar de novo.")
+            ui.say("⚠ LM Studio ainda não responde em :1234 — o que faltou está narrado acima; "
+                   "`brain setup --only memoria` tenta de novo (detalhes em guides/memory.md)")
         memory._apply_mode(brain, "embed")
         banks = memory.setup(brain)
         ui.say(f"✓ memória embed pronta ({', '.join(banks)})")
@@ -1260,9 +1268,9 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
         ui.say(f"✓ memória full pronta (banco único {mem['bank']})")
         try:
             memory.client(brain).health_llm(mem["bank"])
-            ui.say("✓ LLM verificado no servidor (health/llm) — o custo aparece na tela de Memória")
+            ui.say("✓ LLM verificado no servidor (health/llm) — valide o custo com `brain memory cost`")
         except util.BrainError as e:
-            ui.say(f"⚠ verificação do LLM falhou: {e} — confira a chave e o provedor na tela de Memória")
+            ui.say(f"⚠ verificação do LLM falhou: {e} — confira chave/provedor (docker logs hindsight)")
     from . import services as _services
     note = _services.install_watchdog(brain.inst)
     if note:

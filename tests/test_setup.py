@@ -662,7 +662,7 @@ class FullLocalEmbeddingsTests(unittest.TestCase):
             self.assertIsNotNone(err)                            # o job não termina em sucesso
             self.assertEqual(calls, ["ensure"])                  # tentou subir o LM Studio; o compose nunca rodou
             said = "\n".join(ui.said)
-            self.assertIn("volte ao passo Memória", said)
+            self.assertIn("brain setup --only memoria", said)    # o comando que resolve
             self.assertIn("Nada foi recriado", said)
             self.assertNotEqual(memory.mode(config.load(b.inst.root).cfg["memory"]), "full")   # modo não gravado
 

@@ -2693,25 +2693,24 @@ async function scheduleNightly(){
 async function healthRepair(body, okText){
   body = body || {};
   const label = body.action === "recheck" ? "Ver saúde" : body.action === "schedule" ? "Agendar a rotina" : "Reparar";
+  if (body.action === "recheck") { runCommand(["brain", "doctor", "--online"].join(" ")); return; }
+  if (body.action === "schedule") { scheduleNightly(); return; }
+  const kind = body.kind || "";
+  if (kind === "memory_unsynced") { location.hash = "#cfg/memoria"; return; }
+  if (kind === "orphan_bridge_pid") {
+    actPush({text: label, ok: false, cause: "Reabra o aplicativo Brain para limpar a sessão antiga."});
+    toast("Reabra o aplicativo Brain.");
+    return;
+  }
   if (!LIVE) {
-    actPush({text: label, ok: false, cause: "O aplicativo Brain não está aberto.", next: {label: "Ver saúde", page: "cfg/saude"}});
+    actPush({text: label, ok: false, cause: "O aplicativo Brain não está aberto."});
     toast("Abra o aplicativo Brain para continuar.");
     return;
   }
-  try {
-    const j = await api("/api/health/fix", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-    if (!j || !j.ok) {
-      actPush({text: label, ok: false, cause: (j && j.error) || "Não consegui agora.", next: {label: "Ver saúde", page: "cfg/saude"}});
-      toast("Não consegui. A atividade explica o que houve.");
-      return;
-    }
-    if (j.health && window.BRAIN && window.BRAIN.M) window.BRAIN.M.health = j.health;
-    actPush({text: okText || (body.action === "recheck" ? "Conferi a saúde" : "Reparei o que era seguro"), ok: true});
-    toast(okText || "Pronto.");
-    if (window.BRAIN && window.BRAIN.route && String(location.hash).indexOf("saude") >= 0) window.BRAIN.route();
-  } catch (e) {
-    actPush({text: label, ok: false, cause: "A ponte local não respondeu.", next: {label: "Ver saúde", page: "cfg/saude"}});
-    toast("Não consegui falar com o Brain.");
+  runCommand("brain render");
+  if (!kind) {
+    const rows = (window.BRAIN && window.BRAIN.M && window.BRAIN.M.health) || [];
+    if (rows.some(function(c){ return c.fix && c.fix.sys; })) scheduleNightly();
   }
 }
 function healthFix(fix){
