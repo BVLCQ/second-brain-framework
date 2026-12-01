@@ -1595,7 +1595,8 @@ def cli(args, brain) -> None:
             print(f"  {_egress}")
             _state = _lms_state(brain.inst.cfg)
             if _state == "up":
-                print("  ✓ LM Studio respondendo em :1234")
+                from . import setup as _setup                 # lazy: setup importa providers
+                print(f"  ✓ LM Studio respondendo em {_setup.lmstudio_address(brain.inst.cfg)}")
             else:
                 print(f"  ⚠ LM Studio {'instalado com o servidor desligado' if _state == 'installed' else 'ausente'} — "
                       "`brain setup --only memoria` sobe e configura o bge-m3 antes de recriar o contêiner "

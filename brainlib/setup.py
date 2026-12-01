@@ -1268,6 +1268,7 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
         ui.say("Docker/OrbStack — o Brain instala e sobe sozinho:")
         if not docker_ensure(ui):
             from . import memory_heal as _heal
+            _heal.save_state(brain.inst, code="runtime_stopped", stage="install")
             ui.say("⚠ " + _heal.text("runtime_stopped") + " Os demais passos seguem.")
             if not ui.interactive:
                 return
@@ -1318,16 +1319,20 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
             from . import memory_heal as _heal
             _heal.save_state(brain.inst, code="runtime_stopped", stage="start")
             ui.say("⚠ " + _heal.text("runtime_stopped"))
-        else:
-            ui.say("✓ Hindsight recriado com os provedores escolhidos")
-            _recreate_mark(brain).unlink(missing_ok=True)
+            return                      # sem conferir: o contêiner antigo ainda responde e apagaria a pendência
+        ui.say("✓ Hindsight recriado com os provedores escolhidos")
+        _recreate_mark(brain).unlink(missing_ok=True)
     if mode == "embed":
-        if mem["embeddings_provider"] == "local" and not lmstudio_up(brain.inst.cfg):
+        lms_down = mem["embeddings_provider"] == "local" and not lmstudio_up(brain.inst.cfg)
+        if lms_down:
+            # o reparo tem de instalar/subir o LM Studio, não refazer a conferência
             from . import memory_heal as _heal
+            _heal.save_state(brain.inst, code="lmstudio_model_missing", stage="install")
             ui.say("⚠ " + _heal.text("lmstudio_model_missing"))
         memory._apply_mode(brain, "embed")
         banks = memory.setup(brain)
-        _announce_memory_ready(brain, ui, "embed", banks)
+        if not lms_down:
+            _announce_memory_ready(brain, ui, "embed", banks)
     else:
         memory._apply_mode(brain, "full", approval=gate)
         memory.setup(brain)
