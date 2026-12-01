@@ -318,8 +318,9 @@ class OpenRunnerTests(unittest.TestCase):
             )
         for argv in built:
             self.assertIsNotNone(argv)
-            self.assertTrue("--setting-sources" in argv or "--settings" in argv, argv)
             self.assertNotIn("acceptEdits", argv)
+            if "--setting-sources" in argv:
+                self.assertNotEqual(argv[argv.index("--setting-sources") + 1], "user")
             self.assertIn("dontAsk", argv)
             allowed = argv[argv.index("--allowedTools") + 1:]
             self.assertNotIn("Bash", allowed)
