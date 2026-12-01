@@ -48,6 +48,20 @@ def public_sha(f) -> str:
     return util.sha(public_text(f))
 
 
+def proposal_text_sha(title: str, body: str) -> str:
+    """Hash do texto público exato da proposta framework (título + corpo crus, como vão para a issue)."""
+    return util.sha(f"{(title or '').strip()}\n\n{(body or '').strip()}")
+
+
+def text_sha_matches(got: str, want: str) -> bool:
+    g, w = (got or "").strip().lower(), (want or "").strip().lower()
+    if not g or not w:
+        return False
+    if g == w:
+        return True
+    return len(g) > len(w) and g.startswith(w) and all(c in "0123456789abcdef" for c in g)
+
+
 def _as_feedback(kind: str, title: str, body: str, proposal: str = ""):
     return type("F", (), {"kind": kind, "title": title, "body": body, "proposal": proposal})()
 
@@ -486,17 +500,23 @@ def retract(brain: Brain, fid: str, *, mode: str, reason: str, body: str | None 
     })
 
 
-def from_proposal(brain: Brain, pid: str, *, approval: str = "ok") -> tuple[str | None, str]:
+def from_proposal(brain: Brain, pid: str, *, approval: str = "ok", text_sha: str = "") -> tuple[str | None, str]:
     """Proposta `framework` aceita → issue no repo do framework. → (FB-####, aviso).
 
-    O "aceito" do dono é a aprovação do texto (ele o viu na proposta). Nunca falha o aceite: sem token,
-    rede, dado do dono no texto ou título repetido, o FB fica `pendente` (ou nem nasce) e o aviso diz o
-    que falta — `brain feedback push FB-#### --approval ok` resolve depois."""
+    O aceite só publica se `text_sha` for o hash do título e do corpo que o dono viu. Sem esse hash,
+    ou com hash velho, nada sobe. Sem token, rede ou dado do dono no texto, o FB fica `pendente`
+    (ou nem nasce) e o aviso diz o que falta."""
     p = brain.state.proposals[pid]
     if p.kind != "framework":
         return None, ""
     if p.feedback:
         return p.feedback, ""
+    want = proposal_text_sha(p.issue_title, p.issue_body)
+    if not text_sha_matches(text_sha, want):
+        return None, (
+            "⚠ a issue não foi publicada: o aceite não está amarrado ao texto público "
+            f"(hash ausente ou diferente de {want})."
+        )
     try:
         public_text_guard(brain.inst, p.issue_title, p.issue_body)
         fb = add(brain, "sugestao", p.issue_title, p.issue_body, by="owner", prov="declarado",
