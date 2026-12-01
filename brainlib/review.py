@@ -55,7 +55,10 @@ def _proposal_diff(st, p) -> str:
     if p.kind == "mudar-plano":
         return f"Mudar plano: {p.summary}"
     if p.kind == "framework":
-        return f"Abrir issue pública: {p.issue_title or p.summary}"
+        sha = feedback.proposal_text_sha(p.issue_title, p.issue_body)
+        title = p.issue_title or p.summary
+        body = (p.issue_body or "").strip()
+        return f"Abrir issue pública: {title}\n{body}\ntexto {sha}"
     return p.summary
 
 
@@ -80,6 +83,7 @@ def queue(brain, *, kind: str | None = None) -> dict:
             if p.status != "aberta":
                 continue
             ev = meta.get(p.id, {})
+            framework = p.kind == "framework"
             items.append({
                 "id": p.id,
                 "kind": "proposal",
@@ -92,8 +96,11 @@ def queue(brain, *, kind: str | None = None) -> dict:
                 "source": ev.get("source", ""),
                 "date": p.date.isoformat() if p.date else None,
                 "diff": _proposal_diff(st, p),
-                "is_port": False,
-                "batch_acceptable": True,
+                "issue_title": p.issue_title,
+                "issue_body": p.issue_body,
+                "text_sha": feedback.proposal_text_sha(p.issue_title, p.issue_body) if framework else "",
+                "is_port": framework,
+                "batch_acceptable": not framework,
             })
 
         for m in sorted(st.messages.values(), key=lambda x: x.id):
@@ -181,8 +188,8 @@ def queue(brain, *, kind: str | None = None) -> dict:
         for it in items:
             counts[it["kind"]] += 1
         total = sum(counts.values())
-        batch_acceptable = counts["proposal"]
-        ports = sum(counts[k] for k in PORT_KINDS)
+        batch_acceptable = sum(1 for it in items if it.get("batch_acceptable"))
+        ports = sum(1 for it in items if it.get("is_port"))
 
         cached = {
             "items": items,
@@ -370,6 +377,15 @@ def accept_batch(brain, item_ids: list[str], *, quote: str) -> dict:
                 "ok": False,
                 "status": "rejected_kind",
                 "error": "este item exige decisão individual, não aceite em lote",
+            })
+            continue
+        prop = brain.state.proposals.get(item_id)
+        if prop is not None and prop.kind == "framework":
+            failed.append({
+                "id": item_id,
+                "ok": False,
+                "status": "rejected_port",
+                "error": "portas externas não entram em aceite em lote — aprove individualmente",
             })
             continue
         try:

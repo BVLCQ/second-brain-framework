@@ -117,8 +117,8 @@ def install_denylist(terms: list[str]):
     original = upstream._leak_terms
     upstream.PLAIN_KINDS.add(KIND)
 
-    def with_denylist(inst: config.Instance) -> list[tuple[str, str]]:
-        return original(inst) + [(t, KIND) for t in terms]
+    def with_denylist(inst: config.Instance, demo: set[str] | None = None) -> list[tuple[str, str]]:
+        return original(inst, demo=demo) + [(t, KIND) for t in terms]
 
     upstream._leak_terms = with_denylist
     return original

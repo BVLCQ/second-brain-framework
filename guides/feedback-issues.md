@@ -68,7 +68,9 @@ Criar a ação de teste com contato@example.com e conferir o aviso.
 ```
 
 Os exemplos **sempre** usam o elenco fictício: `marina-demo`, `heitor-demo`, `sonia-demo`, `caio-demo`,
-"Padaria Pão Quente", `contato@example.com`. O sufixo `-demo` marca dado fictício declarado e é aceito.
+"Padaria Pão Quente", `contato@example.com`. A varredura isenta só `marina-demo` e `heitor-demo`
+(e quem o ledger marca com `demo`); `contato@example.com` passa porque o domínio é reservado.
+Colar `-demo` num e-mail, CPF, IP ou nome real não isenta.
 
 ## O que os validadores recusam
 

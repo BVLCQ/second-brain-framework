@@ -30,6 +30,7 @@ class Person:
     relation: str = ""
     email: str = ""
     added: str = ""
+    demo: bool = False          # identidade fictícia declarada: o portão público não trata o nome como vazamento
 
     def names(self) -> list[str]:
         return [self.name, self.id, *self.aliases] + ([self.email] if self.email else [])
@@ -458,7 +459,8 @@ def apply(st: State, ev: dict) -> None:
 
     if t == "person.added":
         st.people[eid] = Person(eid, data["name"], list(data.get("aliases", [])), data.get("role", ""),
-                                data.get("relation", ""), data.get("email", ""), ev.get("date", ""))
+                                data.get("relation", ""), data.get("email", ""), ev.get("date", ""),
+                                bool(data.get("demo")))
     elif t == "person.updated":
         p = st.people[eid]
         for a in data.get("aliases_add", []):
@@ -467,6 +469,8 @@ def apply(st: State, ev: dict) -> None:
         for f in ("name", "role", "relation", "email"):
             if data.get(f):
                 setattr(p, f, data[f])
+        if "demo" in data:
+            p.demo = bool(data["demo"])
     elif t == "person.merged":
         _merge_person(st, eid, data["into"])
 
@@ -799,9 +803,27 @@ def _score(o: Opportunity, data: dict, ev: dict) -> None:
     o.ice_reason = data.get("reason", "") if o.ice_suggested else ""
 
 
+def _event_id_ok(ev: dict) -> bool:
+    """Id prefixado tem de ser ids.ANY_ID. Aspas e tags não entram no modelo."""
+    eid = ev.get("id")
+    if eid is None:
+        return True
+    if not isinstance(eid, str):
+        return False
+    bad = "<>" + "'" + "`" + '"'
+    if any(ch in eid for ch in bad):
+        return False
+    head = eid.split("-", 1)[0]
+    if head in ids.LONG_PREFIXES or head in ("GOAL", "PROJ"):
+        return ids.is_id(ids.normalize(eid))
+    return True
+
+
 def build(events: list[dict]) -> State:
     st = State()
     for ev in events:
+        if isinstance(ev, dict) and not _event_id_ok(ev):
+            continue
         try:
             apply(st, ev)
         except (KeyError, TypeError) as e:

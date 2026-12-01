@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 SRC = ROOT / "brainlib" / "assets" / "src"
 OUT = ROOT / "brainlib" / "assets"
 MARK = OUT / "icon" / "brain.svg"                 # o MESMO ícone do app (Dock): barra lateral + favicon (embutido: o painel abre offline)
@@ -50,12 +52,17 @@ def assemble(pf_only: bool, title: str) -> str:
         if ph != "__DATA__":
             raise SystemExit(f"placeholder não substituído: {ph}")
     assert all("</script" not in x for x in (core, extra, forms)), "script não pode conter </script>"
-    return html
+    from brainlib.panelcsp import stamp
+    return stamp(html)
 
 
 def main() -> int:
+    from brainlib.panelcsp import stamp
     (OUT / "dashboard.html").write_text(assemble(False, "Brain"), encoding="utf-8")
     (OUT / "portfolio.html").write_text(assemble(True, "Brain — Portfólio"), encoding="utf-8")
+    onboarding = OUT / "onboarding.html"
+    if onboarding.exists():
+        onboarding.write_text(stamp(onboarding.read_text(encoding="utf-8")), encoding="utf-8")
     for f in sorted(OUT.glob("*.html")):
         print(f"{f.name}: {f.stat().st_size:,} bytes")
     return 0

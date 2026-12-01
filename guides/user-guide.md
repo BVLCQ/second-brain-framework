@@ -626,11 +626,11 @@ em outros agentes, o texto é entendido do mesmo jeito.)
 - **Por trás:** `feedback add` → issue no GitHub (`GITHUB_TOKEN` em `config/.env`). Sem token ou
   offline fica `pendente` — `brain feedback list` mostra a fila, `push` tenta de novo.
 - **Token (uma vez, no `./brain setup`, passo Portas — ou `./brain setup --only portas`):** token fine-grained em
-  github.com/settings/personal-access-tokens/new, dono do repo do framework, só esse repo, **Issues: Read and write**.
-  Quem não é colaborador do repo usa um token clássico com `public_repo` (o wizard do onboarding já abre a página com o
-  escopo marcado: `github.com/settings/tokens/new?scopes=public_repo&description=…`) e pode escolher **No expiration** —
-  o token só abre e lê issues em repos públicos. O wizard pede o valor mascarado (nunca no
-  chat), valida (`GET /user`), confere que o repo está visível e com Issues ligadas, e grava em `config/.env`.
+  github.com/settings/personal-access-tokens/new, dono do repo do framework, só esse repo, **Issues: Read and write**,
+  com validade de **90 dias**. Um token clássico com `public_repo` pode escrever código em todo repositório público
+  em que a conta consegue dar push. Se precisar do clássico, use validade de 90 dias.
+  O wizard pede o valor mascarado (nunca no chat), valida (`GET /user`), confere que o repo está visível e com
+  Issues ligadas, e grava em `config/.env`.
   O `brain doctor` avisa quando há sugestão na fila e falta o token.
 - O issue é público: a porta recusa texto com seu nome, e-mail ou caminhos da máquina, e não publica
   nada no noturno.
@@ -710,18 +710,17 @@ arquivo** que funciona em qualquer navegador, com dois modos:
   validade de 12h), sai da URL ao ser lido e é apagado quando a ponte o recusa:
   abrir outra aba ou deixar a sessão expirar exige reautenticar com
   `./brain render --open` ou pelo **Brain.app** — que reaproveitam a aba já aberta,
-  entregando o token novo pelo fragmento (`#t=`) da URL.
+  entregando um convite de uso único (`?k=`) que a página troca pelo token da sessão. O token longo não vai na linha de comando nem no log.
   O painel passa a **executar** os comandos de
   verdade, pelo mesmo caminho do TUI, com os mesmos gates (confirmar no formulário
   aprova com `--approval`/`--quote painel`, `--by owner`). A allowlist é fechada; `update`,
   `migrate`, `backup` e cia. seguem no terminal. Com a ponte no ar, **arrastar um arquivo
   ou pasta** para qualquer tela do painel entrega os itens em `vault/RAW/inbox/` — duas
   zonas sobrepostas decidem entre **Mover** e **Copiar**. No **Mover**, a ponte procura o
-  original no disco (índice do sistema no macOS, varredura podada fora dele) e o apaga
-  depois de copiar — só quando o conteúdo é idêntico byte a byte ao que caiu. Achou o
-  mesmo arquivo em mais de um lugar? Nada é apagado sozinho: o painel lista as cópias
-  (caminho, data, tamanho) e você marca as que devem sumir; a ponte reconfere na hora de
-  apagar. O que a busca não alcança — arquivo fora da sua pasta pessoal, ou busca
+  original no disco (índice do sistema no macOS, varredura podada fora dele). Não apaga
+  sozinha — nem quando acha uma só cópia, nem porque o navegador mandou o caminho. O
+  painel lista as cópias idênticas (caminho, data, tamanho) e você marca as que devem
+  sumir; a ponte reconfere os bytes na hora de apagar. O que a busca não alcança — arquivo fora da sua pasta pessoal, ou busca
   desligada (`[serve].move_search = false` no `brain.toml`) — é coberto por **pastas
   concedidas** no navegador (Chrome/Edge; o Safari não concede pastas), gerenciadas no
   diálogo que aparece quando um Mover fica como cópia. Pasta entra arquivo por arquivo,

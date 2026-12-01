@@ -11,30 +11,38 @@ import asyncio
 import json
 import shlex
 
-from rich.text import Text
-
 from .. import config, util
 from . import bridge
-from .modals import ConfirmModal, PickerModal, PickItem
 
 OTHER = "outra resposta…"
 ALLOW_YES, ALLOW_NO, UNDERSTOOD = "liberar sempre", "não liberar", "entendi"
 
 
+def _is_brain(program: str) -> bool:
+    from pathlib import Path
+    return Path(program).name == "brain" or program in {"./brain", "brain"}
+
+
 def rule_for(denial: dict) -> str:
-    """A regra de allowlist que cobriria a ferramenta negada (Bash → prefixo do comando; MCP → o próprio nome)."""
+    """A regra que cobriria a ferramenta negada.
+
+    ``./brain <subcomando>`` vira prefixo (``Bash(./brain note:*)``). Qualquer outro comando sai
+    exato, sem curinga — nunca ``Bash(python3:*)`` (#227). Shell, interpretador e Write continuam
+    no texto para o dono ler; ``safe_rule`` recusa gravá-los."""
     tool, inp = denial.get("tool_name", ""), denial.get("tool_input") or {}
     if tool == "Bash":
-        first = str(inp.get("command") or "").splitlines()[0] if inp.get("command") else ""
+        first = str(inp.get("command") or "").split("\n")[0] if inp.get("command") else ""
         try:
             words = shlex.split(first, posix=True)
         except ValueError:                         # aspas que fecham na linha seguinte (texto de várias linhas, heredoc)
             words = first.split()
         words = [w for w in words if w != "<<" and not w.startswith("<<")]
         if not words:
-            return "Bash"
-        head = " ".join(words[:2]) if words[0].startswith("./") and len(words) > 1 else words[0]
-        return f"Bash({head}:*)"
+            return ""
+        if _is_brain(words[0]) and len(words) > 1 and not config.is_launcher(words[0]):
+            return f"Bash({words[0]} {words[1]}:*)"
+        exact = first.strip()
+        return f"Bash({exact})" if exact else ""
     return tool
 
 
@@ -63,9 +71,56 @@ def scope_for(rule: str) -> str:
     return "runner" if rule.startswith("mcp__") else "tui"
 
 
+def _denial_source(q) -> bool:
+    """A pergunta nasceu de uma negação real registrada pela TUI (logs/agent-runs.jsonl#<run>), não de um `ask add` do agente."""
+    src = getattr(q, "source", "") or ""
+    if not isinstance(src, str) or "\n" in src:
+        return False
+    head, sep, run = src.partition("#")
+    return bool(sep) and head == "logs/agent-runs.jsonl" and bool(run.strip())
+
+
+def resume_extra_rules(answered) -> list[str]:
+    """Regras que a retomada pode acrescentar: só ``kind=permissao`` criada pela TUI a partir de uma negação real (#221)."""
+    out: list[str] = []
+    for q in answered:
+        if getattr(q, "answer", None) != ALLOW_YES:
+            continue
+        if getattr(q, "kind", "") != "permissao" or not _denial_source(q):
+            continue
+        rule = AskKeys._allow_rule(q)[0]
+        if rule and rule not in out:
+            out.append(rule)
+    return out
+
+
+def resume_confirm_body(answered) -> str:
+    """Texto do "Retomar o agente agora?": cada resposta e cada regra extra que entra no agente (#221)."""
+    lines = [f"{x.id} = {x.answer}" for x in answered]
+    lines += [f"regra extra: {r}" for r in resume_extra_rules(answered)]
+    return "\n".join(lines)
+
+
+
+def denial_prompt(denial: dict) -> tuple[str, list[str], list[str]]:
+    """Texto, opções e contexto da pergunta que o dono lê. A regra inteira vai no texto (#227)."""
+    rule = rule_for(denial)
+    if config.is_external_write(rule):
+        shown = rule or denial.get("tool_name") or ""
+        text_q = (f"O agente tentou usar {denial.get('tool_name')} ({detail_of(denial)}). Regra: {shown}. "
+                  "Isso escreve no mundo exterior e não é liberado por aqui: enviar, postar, criar ou mover passa pelas portas (/outbox, /publish, /focus), cada uma com o seu gate.")
+        return text_q, [UNDERSTOOD], [f"allow:{rule}", "externo"]
+    shown = rule or "nenhuma: este comando não é liberado por prefixo"
+    text_q = (f"O agente não pôde usar {denial.get('tool_name')}: {detail_of(denial) or 'sem detalhe'}. "
+              f"Regra: {shown}. Liberar sempre?")
+    return text_q, [ALLOW_YES, ALLOW_NO], [f"allow:{rule}"]
+
+
 class AskKeys:
     # ── responder ──────────────────────────────────────────────────────────
     def f_answer(self) -> None:
+        from rich.text import Text
+        from .modals import PickerModal, PickItem
         q = self.cur().data
         if q.status != "aberta":
             return
@@ -132,6 +187,7 @@ class AskKeys:
     def _after_answer(self, q) -> None:
         """A seleção vai para a próxima pergunta aberta. Respondeu a última da rodada? Oferece retomar o agente na hora;
         senão, as respostas ficam na fila."""
+        from .modals import ConfirmModal
         opens = self.store.open_asks()
         if opens and self.p == 4 and self.tab[4] == 0:
             ids = [i.id for i in self.items(4)]
@@ -146,7 +202,7 @@ class AskKeys:
         if not self._resumable() or self.last_run.id != q.run:
             self.log_line("respostas na fila: o próximo /update ou ⚡ as aplica no passo 0 (a sessão do agente que perguntou não está mais aqui)", "yellow")
             return
-        body = "\n".join(f"{x.id} = {x.answer}" for x in answered)
+        body = resume_confirm_body(answered)
         self.push_screen(ConfirmModal("Retomar o agente agora?", "Todas as perguntas desta rodada foram respondidas:\n" + body),
                          lambda ok: self.resume_now(answered) if ok else self.log_line("respostas na fila: o próximo /update ou ⚡ as aplica (passo 0)", "dim"))
 
@@ -170,7 +226,7 @@ class AskKeys:
         lines = "; ".join(f"{x.id} = {x.answer}" for x in answered)
         prompt = ((f"O dono respondeu: {lines}. " if lines else "") + (free_text + " " if free_text else "")
                   + "Aplique (passo 0) e continue de onde parou.").strip()
-        extra = [r for r in (self._allow_rule(x)[0] for x in answered if x.answer == ALLOW_YES) if r]
+        extra = resume_extra_rules(answered)
         run_id = bridge.new_run_id()
         argv = bridge.resume_argv(self.inst.cfg, self.last_run.session_id, prompt, extra, run_id)
         if argv is None:
@@ -198,15 +254,7 @@ class AskKeys:
     async def after_run(self, info) -> None:
         """Negações viram perguntas; o log diz, em uma linha acionável, o que o agente deixou para o dono."""
         for d in self._unique_denials(info.denials):
-            rule = rule_for(d)
-            external = config.is_external_write(rule)
-            if external:
-                text = (f"O agente tentou usar {d.get('tool_name')} ({detail_of(d)}), que escreve no mundo exterior. "
-                        "Isso não é liberado por aqui: enviar, postar, criar ou mover passa pelas portas (/outbox, /publish, /focus), cada uma com o seu gate.")
-                opts, ctx = [UNDERSTOOD], [f"allow:{rule}", "externo"]
-            else:
-                text = f"O agente não pôde usar {d.get('tool_name')}: {detail_of(d) or rule}. Liberar sempre?"
-                opts, ctx = [ALLOW_YES, ALLOW_NO], [f"allow:{rule}"]
+            text, opts, ctx = denial_prompt(d)
             args = ["ask", "add", text, "--kind", "permissao", "--run", info.id, "--prov", "observado", "--source", f"logs/agent-runs.jsonl#{info.id}",
                     "--by", "agent", "--context", ",".join(ctx)]
             for o in opts:

@@ -83,8 +83,16 @@ def list_sources(inst) -> list[dict]:
         raise util.BrainError(f"watch.toml inválido: {e}", code=4) from e
 
 
+# Ligada: as grafias que o writer já aceitava, mais as óbvias. Desligada: o resto que a pessoa
+# escreve à mão (`no`, `off`, `disabled`). String não reconhecida fica DESLIGADA (#247) — `bool("no")` é True.
+_ENABLED_ON = frozenset({"true", "1", "sim", "yes", "on", "y", "ativa", "ativo"})
+_ENABLED_OFF = frozenset({"false", "0", "nao", "não", "no", "off", "n", "disabled", "desligada", "desligado"})
+
+
 def is_enabled(src: dict) -> bool:
-    """Fonte sem `enabled` é ativa por padrão; aceita bool TOML e strings defensivas."""
+    """Fonte sem `enabled` é ativa por padrão; bool TOML vale como está.
+
+    String desconhecida (`talvez`, lixo) desliga a fonte. Antes caía em ``bool(val)`` e ``"no"`` ficava ligada (#247)."""
     if "enabled" not in src or src["enabled"] is None:
         return True
     val = src["enabled"]
@@ -92,15 +100,38 @@ def is_enabled(src: dict) -> bool:
         return val
     if isinstance(val, str):
         s = val.strip().lower()
-        if s in ("false", "0", "nao", "não"):
+        if s in _ENABLED_OFF:
             return False
-        if s in ("true", "1", "sim"):
+        if s in _ENABLED_ON:
             return True
-    return bool(val)
+        return False
+    if isinstance(val, int) and not isinstance(val, bool):
+        if val == 0:
+            return False
+        if val == 1:
+            return True
+        return False
+    return False
 
+
+# U+0085/U+2028/U+2029 são quebra de linha para `str.splitlines`, mas o JSON (ensure_ascii=False) deixa crus.
+# Numa string básica do TOML eles partem a linha e travam todo `watch add/edit/remove` (#226).
+_LINE_SEPS = {"\u0085": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"}
 
 def _q(value: str) -> str:
-    return json.dumps(str(value), ensure_ascii=False)      # string básica TOML: mesmas regras de escape do JSON
+    s = json.dumps(str(value), ensure_ascii=False)      # string básica TOML: mesmas regras de escape do JSON
+    for ch, esc in _LINE_SEPS.items():
+        s = s.replace(ch, esc)
+    return s
+
+
+def _lines(text: str) -> list[str]:
+    """Parte só em ``\\n``. ``splitlines`` também quebra em U+0085, U+2028 e U+2029 (#226)."""
+    if not text:
+        return []
+    if text.endswith("\n"):
+        text = text[:-1]
+    return text.split("\n")
 
 
 def _toml_value(value) -> str:
@@ -367,11 +398,133 @@ def _format_block(fields: dict) -> list[str]:
 
 
 def _forbid_nightly(op: str) -> None:
-    if util.is_nightly():
+    """O universo observável é do dono presente — agente (BRAIN_AGENT) e noturno recusam (#224)."""
+    from . import gates
+    gates.require_owner_present(f"watch {op}")
+
+
+def _actor() -> str:
+    """Quem este processo é, para o ledger. Agente e noturno não carimbam `by: owner`."""
+    if util.is_agent() or util.is_nightly():
+        return "agent"
+    return "owner"
+
+
+def github_roots(inst) -> list[Path]:
+    """Pastas extras do dono (`[watch].github_roots`). Lista vazia = sem esse limite.
+
+    O padrão continua o modelo do produto: `~/Github` fora da instância. `~`, a raiz do disco e os pais
+    da instância nunca entram, mesmo se alguém os listar (#237)."""
+    roots: list[Path] = []
+    raw = (getattr(inst, "cfg", {}) or {}).get("watch", {}).get("github_roots") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    for item in raw:
+        s = str(item).strip()
+        if not s:
+            continue
+        try:
+            resolved = Path(os.path.expanduser(s)).resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if _github_forbidden(inst, resolved) or resolved in roots:
+            continue
+        roots.append(resolved)
+    return roots
+
+
+def _github_resolved(raw: str) -> Path:
+    return Path(os.path.expanduser(str(raw).strip())).resolve()
+
+
+def _github_forbidden(inst, resolved: Path) -> str | None:
+    home = Path.home().resolve()
+    if resolved == home:
+        return "a pasta pessoal"
+    if resolved == Path(resolved.anchor):
+        return "a raiz do sistema de arquivos"
+    inst_root = Path(inst.root).resolve()
+    if resolved in inst_root.parents:
+        return "um diretório pai da instância"
+    return None
+
+
+def github_block_reason(inst, raw: str) -> str | None:
+    """Por que este `path` de fonte github não pode ser gravado nem virar pasta extra do agente.
+
+    None = não é `~`, `/` nem pai da instância. Se o dono listou `[watch].github_roots`, o caminho tem de
+    cair numa delas. Existir e ser um work tree (ou pasta de clones) é conferido em `_guard_github_path` (#237)."""
+    text = str(raw or "").strip()
+    if text in {"~", "~/", "/", "//"}:
+        return "a pasta pessoal" if text.startswith("~") else "a raiz do sistema de arquivos"
+    try:
+        resolved = _github_resolved(text)
+    except (OSError, RuntimeError, ValueError):
+        return "caminho inválido"
+    why = _github_forbidden(inst, resolved)
+    if why:
+        return why
+    roots = github_roots(inst)
+    if roots and not any(resolved == r or r in resolved.parents for r in roots):
+        return "fora das pastas em [watch].github_roots"
+    return None
+
+
+def _has_git_checkout(root: Path) -> bool:
+    """Work tree, ou pasta de clones até dois níveis (`~/Github/<repo>` ou `<org>/<repo>`)."""
+    if (root / ".git").exists():
+        return True
+    try:
+        kids = [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")]
+    except OSError:
+        return False
+    for kid in kids:
+        if (kid / ".git").exists():
+            return True
+        try:
+            grands = [g for g in kid.iterdir() if g.is_dir() and not g.name.startswith(".")]
+        except OSError:
+            continue
+        if any((g / ".git").exists() for g in grands):
+            return True
+    return False
+
+
+def _guard_github_path(inst, raw: str) -> None:
+    why = github_block_reason(inst, raw)
+    if why:
         raise util.BrainError(
-            f"watch {op}: proibido no noturno — o universo observável é decisão do dono, presente",
-            code=4,
-        )
+            f"path de github recusado ({why}): {raw!r} — use um clone dentro de uma pasta sua, "
+            "não a pasta pessoal, a raiz do disco nem um pai da instância",
+            code=4)
+    try:
+        resolved = _github_resolved(raw)
+    except (OSError, RuntimeError, ValueError) as e:
+        raise util.BrainError(f"path de github recusado: {raw!r}", code=4) from e
+    if not resolved.is_dir() or not _has_git_checkout(resolved):
+        raise util.BrainError(
+            f"path de github recusado: {raw!r} precisa existir e ser um repositório git "
+            "(ou uma pasta que já tenha clones)",
+            code=4)
+
+
+def github_scope_path(inst, raw: str) -> Path | None:
+    """Caminho que pode entrar em `additionalDirectories`.
+
+    Só um work tree git dentro da instância ou de `[watch].github_roots`. Pasta de clones, `~`, raiz,
+    pai da instância e clone fora dessas raízes devolvem None — `perms.extra_directories` ignora (#237)."""
+    if github_block_reason(inst, raw):
+        return None
+    try:
+        resolved = _github_resolved(raw)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not (resolved / ".git").exists():
+        return None
+    allowed = [Path(inst.root).resolve(), *github_roots(inst)]
+    if not any(resolved == r or r in resolved.parents for r in allowed):
+        return None
+    return resolved
 
 
 def add(inst, key: str, fields: dict) -> dict:
@@ -381,10 +534,12 @@ def add(inst, key: str, fields: dict) -> dict:
     f = _clean(fields)
     if "kind" not in f:
         raise util.BrainError("a fonte precisa de `kind` (gmail, slack, gcal, drive, jira…)", code=4)
+    if f.get("kind") == "github" and f.get("path"):
+        _guard_github_path(inst, f["path"])
     if key in {s.get("key") for s in list_sources(inst)}:
         raise util.BrainError(f"já existe uma fonte com a key '{key}'", code=4)
     text = _read(inst)
-    lines = text.splitlines() if text.strip() else HEADER.splitlines()
+    lines = _lines(text) if text.strip() else _lines(HEADER)
     while lines and not lines[-1].strip():
         lines.pop()
     lines += ["", *_format_block({"key": key, **f})]
@@ -394,7 +549,7 @@ def add(inst, key: str, fields: dict) -> dict:
 
 def edit(inst, key: str, set_: dict | None = None, unset: list[str] | None = None, rename: str | None = None) -> dict:
     _forbid_nightly("edit")
-    lines = _read(inst).splitlines()
+    lines = _lines(_read(inst))
     blk = _find(_blocks(lines), key)
     changes = _clean(set_ or {})
     drop = [u for u in (unset or []) if u]
@@ -406,6 +561,10 @@ def edit(inst, key: str, set_: dict | None = None, unset: list[str] | None = Non
         changes["key"] = rename
     if "kind" in drop or "key" in drop:
         raise util.BrainError("`key` e `kind` são obrigatórios e não podem ser removidos", code=4)
+    kind = changes.get("kind", blk.data.get("kind"))
+    path = changes.get("path", blk.data.get("path"))
+    if kind == "github" and path and ("path" in changes or changes.get("kind") == "github"):
+        _guard_github_path(inst, path)
     body = lines[blk.start + 1: blk.end]
     seen: set[str] = set()
     new_body: list[str] = []
@@ -430,7 +589,7 @@ def edit(inst, key: str, set_: dict | None = None, unset: list[str] | None = Non
 
 def remove(inst, key: str) -> None:
     _forbid_nightly("remove")
-    lines = _read(inst).splitlines()
+    lines = _lines(_read(inst))
     blk = _find(_blocks(lines), key)
     end = blk.end
     while end < len(lines) and not lines[end].strip():       # leva junto a linha em branco que separava
@@ -448,7 +607,7 @@ def forget(brain, key: str) -> bool:
     _forbid_nightly("remove")
     if key not in brain.state.connectors:
         return False
-    brain.record_one({"type": "connector.forgotten", "id": key, "by": "owner", "data": {}})
+    brain.record_one({"type": "connector.forgotten", "id": key, "by": _actor(), "data": {}})
     return True
 
 

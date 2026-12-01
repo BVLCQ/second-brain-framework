@@ -67,8 +67,8 @@ e UTF-32 e em CP1252 (planilha em pt-BR exportada pelo Excel), e arquivo que a v
 grande demais (mais de 50 MB) ou ilegível. Não varrido nunca é "limpo".
 
 O termo casa nas formas do mesmo texto: nome de arquivo decomposto (NFD, como vem do macOS) e nome
-com espaço a mais (dois espaços, tabulação) são o mesmo nome. O sufixo `-demo` marca dado fictício do
-ledger (`marina-demo`) e só dele: `<termo da lista privada>-demo` é dado de empresa de verdade.
+com espaço a mais (dois espaços, tabulação) são o mesmo nome. A isenção é só `marina-demo` e `heitor-demo` (ou quem o ledger marca com `demo`).
+Um `*-demo` qualquer não isenta: `<termo da lista privada>-demo` continua dado de empresa de verdade.
 
 **O push da `main` é alarme, não bloqueio.** No push o portão roda depois que o conteúdo já está público, e
 com o workflow do próprio push. O que bloqueia é o status no PR, exigido pela proteção da `main`.

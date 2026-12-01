@@ -24,6 +24,8 @@ from . import util
 
 MODEL = "hs-decide-1-flash"
 HF_REPO = "hindsight-ai/hs-decide-1-flash"
+# Commit completo (40 hex) de hindsight-ai/hs-decide-1-flash. Sem --revision o download segue a ponta móvel.
+HF_REVISION = "75ac8fbc27d29b4a10a0dedc84ccfce9e71cc7f7"
 VLLM_PIN = "vllm==0.32.0"
 HUB_PIN = "huggingface-hub>=1.0,<2"
 PORT = 8000
@@ -135,7 +137,7 @@ def install_commands(home_dir: Path, kind: str, python: str) -> list[list[str]]:
     cmds = [
         [python, "-m", "venv", str(home_dir / "venv")],
         [str(venv_py), "-m", "pip", "install", "--disable-pip-version-check", HUB_PIN],
-        [str(hf), "download", HF_REPO, "--local-dir", str(model)],
+        [str(hf), "download", HF_REPO, "--revision", HF_REVISION, "--local-dir", str(model)],
     ]
     if kind == "mlx":
         cmds.append([str(venv_py), "-m", "pip", "install", "--disable-pip-version-check",

@@ -440,14 +440,27 @@ def cmd_proposal(args, b: Brain) -> None:
         if args.rcmd == "accept":
             quote, _ = gates.verify_approval(args.quote, what=f"proposal accept {args.id}")
         else:
+            gates.require_owner_present(f"proposal reject {args.id}")
             quote = (args.quote or "").strip()
             if not quote:
                 raise util.BrainError(f"proposal reject {args.id}: --quote vazio — informe o motivo", code=4)
+        text_sha = (getattr(args, "text_sha", None) or "").strip()
+        if args.rcmd == "accept" and b.state.proposals.get(args.id) and b.state.proposals[args.id].kind == "framework":
+            from . import feedback
+            prop = b.state.proposals[args.id]
+            want = feedback.proposal_text_sha(prop.issue_title, prop.issue_body)
+            shown = f"{prop.issue_title}\n\n{prop.issue_body}"
+            print(f"texto público (hash {want}):\n{shown}")
+            if not feedback.text_sha_matches(text_sha, want):
+                raise util.BrainError(
+                    "proposta framework: o aceite tem de amarrar o texto público mostrado acima "
+                    f"(--text-sha {want}). Nada foi aceito.",
+                    code=4)
         ev = b.record_one({"type": t, "id": args.id, "by": "owner", "data": {"quote": quote}})
         extra, warn = "", ""
         if args.rcmd == "accept" and b.state.proposals[args.id].kind == "framework":
             from . import feedback
-            fid, warn = feedback.from_proposal(b, args.id, approval=quote)
+            fid, warn = feedback.from_proposal(b, args.id, approval=quote, text_sha=text_sha)
             if fid:
                 f = b.state.feedbacks[fid]
                 extra = f" → {fid} ({f.status})" + (f" {f.url}" if f.url else "")
@@ -458,9 +471,21 @@ def cmd_proposal(args, b: Brain) -> None:
     elif args.rcmd == "list":
         for ev in b.sweep_proposals():
             print(f"↳ proposta {ev['id']} {ev['data'].get('outcome', 'encerrada')}: {ev['data']['reason']}", file=sys.stderr)
-        rows = [p.__dict__ for p in b.state.proposals.values() if args.all or p.status == "aberta"]
-        _out(args, rows, "\n".join(f"{p['id']} · {p['kind']} · {p['summary']} · alvo {p['target'] or '—'}"
-                                   for p in rows) or "(nenhuma aberta)")
+        from . import feedback
+        rows = []
+        lines = []
+        for prop in b.state.proposals.values():
+            if not args.all and prop.status != "aberta":
+                continue
+            row = dict(prop.__dict__)
+            line = f"{prop.id} · {prop.kind} · {prop.summary} · alvo {prop.target or '—'}"
+            if prop.kind == "framework":
+                sha = feedback.proposal_text_sha(prop.issue_title, prop.issue_body)
+                row["text_sha"] = sha
+                line += f"\n  issue: {prop.issue_title or '—'}\n  texto {sha}\n  {prop.issue_body or ''}"
+            rows.append(row)
+            lines.append(line)
+        _out(args, rows, "\n".join(lines) or "(nenhuma aberta)")
 
 
 def cmd_review(args, b: Brain) -> int:
@@ -727,6 +752,7 @@ def _append_plan_log(inst, line: str) -> None:
 
 
 def cmd_progress(args, b: Brain) -> None:
+    gates.require_owner_present(f"progress {args.node}")
     ev = b.record_one({"type": "progress.declared", "id": args.node, "by": "owner",
                        "data": {"pct": args.pct, "note": args.note}})
     _out(args, ev, f"✓ {args.node} progresso declarado: {args.pct}%")
@@ -751,12 +777,22 @@ def cmd_add(args, b: Brain) -> None:
         # gravado como edição do dono
         raise util.BrainError("add: deliverable.updated não entra por lote — use `brain plan deliverable` "
                               "(atualiza o goals.md e o ledger juntos); nada gravado", code=4)
-    gates = sorted({x.get("type") for x in items} & schema.OWNER_ONLY)
-    if gates:
+    gates_hit = sorted({x.get("type") for x in items} & schema.OWNER_ONLY)
+    if gates_hit:
         # aprovação/gate tem porta própria (outbox approve, focus approve, plan log, opportunity promote…), que
         # confere a fala literal do dono; pelo lote o agente forjaria um "by": "owner"
-        raise util.BrainError(f"add: {', '.join(gates)} não entra por lote — use o comando da porta; nada gravado",
+        raise util.BrainError(f"add: {', '.join(gates_hit)} não entra por lote — use o comando da porta; nada gravado",
                               code=4)
+    if util.is_agent() or util.is_nightly():
+        # feedback.pushed/retracted/withdrawn/failed/synced não estão em OWNER_ONLY; by=owner/system no lote
+        # forjaria publicação ou retratação (#224).
+        forged = sorted({x.get("type") for x in items
+                         if str(x.get("type") or "").startswith("feedback.")
+                         and x.get("by") in ("owner", "system")})
+        if forged:
+            raise util.BrainError(
+                f"add: {', '.join(forged)} com by do dono ou do sistema não entra por lote neste processo — nada gravado",
+                code=4)
     for it in items:
         schema.require_due_decision({"by": "agent", **{k: v for k, v in it.items() if v not in (None, "")}})
         dupes.require_checked(it, b.state)
@@ -872,7 +908,10 @@ def cmd_open(args, b: Brain) -> None:
 
 
 def cmd_files(args, b: Brain) -> None:
-    from . import opener
+    from . import gates, opener
+    # --ide escolhe o programa que recebe o arquivo do vault: só o dono presente.
+    if args.ide is not None:
+        gates.require_owner_present("escolher o programa que abre arquivos")
     changed = opener.set_prefs(b.inst, args.mode, args.ide)
     print("✓ abertura gravada: " + ", ".join(changed) if changed else "abertura já estava assim")
 
@@ -1043,8 +1082,7 @@ def cmd_agent(args, b) -> None:
         _out(args, res, f"{'✓ gravado' if res['changed'] else '= já em dia'}: .claude/settings.local.json — "
              f"{res['allow']} MCP liberadas · {res['directories']} pastas (sessões novas do Claude Code leem na abertura)")
         return
-    if util.is_nightly():
-        raise util.BrainError("agent allow: proibido no noturno — liberar permissão é decisão do dono, presente", code=4)
+    gates.require_owner_present("agent allow")
     rule, existed = config.add_allow(b.inst, args.rule, args.scope)
     perms.try_sync(config.load(b.inst.root))   # a regra vale também no chat: um "liberar sempre" só
     table = config.ALLOW_SCOPES[args.scope]
@@ -1287,6 +1325,9 @@ def build_parser() -> argparse.ArgumentParser:
         x = rs.add_parser(name)
         x.add_argument("id")
         x.add_argument("--quote", required=True, help="a resposta literal do dono")
+        if name == "accept":
+            x.add_argument("--text-sha", default="",
+                           help="framework: hash do texto público (título + corpo) que você viu")
         x.add_argument("--json", action="store_true")
     x = rs.add_parser("list")
     x.add_argument("--all", action="store_true")

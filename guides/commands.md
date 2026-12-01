@@ -314,8 +314,8 @@ configurado, também expõe `/api/agent` e `/api/agent/job/<id>` para rodar aç�
 mesmo caminho headless da TUI (`tui/bridge`), transmitindo a saída para o console lateral (um por vez,
 recusando em `BRAIN_NIGHTLY=1`).
 ```bash
-brain serve            # imprime http://127.0.0.1:8787/#t=<token> — abra no navegador
-brain serve --open     # já abre o navegador com o token na URL
+brain serve            # no terminal, imprime o endereço; o navegador entra por um convite de uso único
+brain serve --open     # abre o navegador com esse convite (o token longo não vai na linha de comando)
 brain serve --port 8791
 ```
 

@@ -270,9 +270,10 @@ class ServeInboxTests(unittest.TestCase):
             )
             code, data = self._post_raw(body, ct, token=self.token)
             self.assertEqual(code, 200)
-            self.assertTrue(data["moved"])
-            self.assertFalse(data["fallback_copy"])
-            self.assertFalse(ok_src.exists())
+            self.assertFalse(data["moved"])                 # source_path do cliente não apaga
+            self.assertTrue(data["fallback_copy"])
+            self.assertTrue(ok_src.exists())
+            self.assertTrue(any(c["path"].endswith("reuniao.txt") for c in data["candidates"]))
             self.assertEqual((self.inst.inbox / "reuniao.txt").read_bytes(), b"pauta")
 
             # Caso 2: sem source_path (como navegador padrão) -> fallback_copy
@@ -370,8 +371,8 @@ class ServeInboxTests(unittest.TestCase):
 
 
 class ServeInboxMoveSearchTests(unittest.TestCase):
-    """Mover por busca: a ponte acha o original no disco (índice ou varredura) e apaga
-    só sob conteúdo idêntico; duplicata vira escolha do dono (`/api/inbox/remove`)."""
+    """Mover por busca: a ponte acha o original no disco e devolve candidato.
+    Não apaga sozinha — a exclusão é a confirmação em `/api/inbox/remove`."""
     @classmethod
     def setUpClass(cls):
         cls.td = tempfile.TemporaryDirectory()
@@ -439,11 +440,12 @@ class ServeInboxMoveSearchTests(unittest.TestCase):
              mock.patch("brainlib.serve._mdfind_candidates", return_value=[]):
             code, data = self._post("contrato.pdf", b"pdf de verdade")
         self.assertEqual(code, 200)
-        self.assertTrue(data["moved"], data)
-        self.assertTrue(data["moved_from"].endswith("contrato.pdf"))
-        self.assertFalse(data["fallback_copy"])
-        self.assertFalse(src.exists())                                   # original sumiu…
-        self.assertTrue((self.inst.inbox / "contrato.pdf").exists())     # …a cópia ficou
+        self.assertFalse(data["moved"], data)
+        self.assertIsNone(data["moved_from"])
+        self.assertTrue(data["fallback_copy"])
+        self.assertEqual(len(data["candidates"]), 1)
+        self.assertTrue(src.exists())                                    # original fica até a confirmação
+        self.assertTrue((self.inst.inbox / "contrato.pdf").exists())
 
     def test_match_via_system_index(self):
         src = self.home / "Downloads" / "pela-index.txt"
@@ -452,8 +454,9 @@ class ServeInboxMoveSearchTests(unittest.TestCase):
              mock.patch("brainlib.serve._mdfind_candidates", return_value=[str(src)]):
             code, data = self._post("pela-index.txt", b"index")
         self.assertEqual(code, 200)
-        self.assertTrue(data["moved"])
-        self.assertFalse(src.exists())
+        self.assertFalse(data["moved"])
+        self.assertEqual(len(data["candidates"]), 1)
+        self.assertTrue(src.exists())
 
     def test_duplicates_are_not_deleted_but_reported(self):
         a = self.home / "Downloads" / "orcamento.xlsx"
@@ -490,8 +493,9 @@ class ServeInboxMoveSearchTests(unittest.TestCase):
              mock.patch("brainlib.serve._mdfind_candidates", return_value=[str(sym), str(alvo)]):
             code, data = self._post("alvo.txt", b"alvo")
         self.assertEqual(code, 200)
-        self.assertTrue(data["moved"])                                   # só o regular conta
-        self.assertTrue(alvo.exists() is False)
+        self.assertFalse(data["moved"])                                  # o regular vira candidato, não some
+        self.assertEqual(len(data["candidates"]), 1)
+        self.assertTrue(alvo.exists())
         self.assertTrue(sym.is_symlink())                                # symlink intacto
 
     def test_search_disabled_reports_no_search(self):
@@ -517,8 +521,9 @@ class ServeInboxMoveSearchTests(unittest.TestCase):
              mock.patch("brainlib.serve._mdfind_candidates", return_value=[]):
             code, data = self._post("briefing.txt", b"brief")
         self.assertEqual(code, 200)
-        self.assertTrue(data["moved"], data)
-        self.assertFalse(src.exists())
+        self.assertFalse(data["moved"], data)
+        self.assertEqual(len(data["candidates"]), 1)
+        self.assertTrue(src.exists())
 
     def test_remove_endpoint_deletes_chosen_and_refuses_the_rest(self):
         a = self.home / "Downloads" / "dup.txt"

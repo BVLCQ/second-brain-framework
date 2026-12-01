@@ -13,6 +13,36 @@ from pathlib import Path
 
 from . import util
 
+# Nomes de editor que podem virar programa (argv[0] no Linux). No macOS o programa
+# é sempre `open`; o nome do app entra só em `-a`, e só se estiver nesta lista ou
+# for um .app direto em /Applications (um componente, sem sair da pasta).
+EDITORS = frozenset({"cursor", "code", "zed"})
+# argv[0] que argv_for pode devolver: o abridor do sistema ou um editor da lista.
+ARGV0_OK = frozenset({"open", "xdg-open", *EDITORS})
+APPLICATIONS = Path("/Applications")
+
+
+def app_allowed(name: str) -> bool:
+    """True se `name` pode abrir um arquivo do vault.
+
+    Recusa separador de caminho, hífen na frente e qualquer coisa que não seja
+    cursor/code/zed nem um aplicativo cujo .app resolva direto em /Applications.
+    """
+    name = (name or "").strip()
+    if not name or name.startswith("-") or "/" in name or "\\" in name or "\x00" in name:
+        return False
+    if name in {".", ".."} or Path(name).name != name:
+        return False
+    if name.lower() in EDITORS:
+        return True
+    root = APPLICATIONS
+    try:
+        root_resolved = root.resolve()
+        bundle = (root / f"{name}.app").resolve()
+    except OSError:
+        return False
+    return bundle.is_dir() and bundle.parent == root_resolved
+
 
 def app_for(cfg: dict, path: str | Path) -> str:
     """Aplicativo configurado para a extensão do arquivo; vazio = padrão do sistema.
@@ -31,15 +61,39 @@ def app_for(cfg: dict, path: str | Path) -> str:
     return str(section.get("ide") or "")
 
 
+def _reject_open_value(label: str, value: str) -> None:
+    if value and not app_allowed(value):
+        raise util.BrainError(
+            f"{label}: aplicativo não permitido — use cursor, code, zed "
+            "ou um app em /Applications",
+            code=4,
+        )
+
+
 def set_prefs(inst, mode: str, ide: str | None = None) -> list[str]:
-    """Grava `[open]` (mode e, se vier, ide). Devolve as chaves que mudaram."""
+    """Grava `[open]` (mode e, se vier, ide). Devolve as chaves que mudaram.
+
+    `ide` e o mapa por extensão já gravado são conferidos aqui; `argv_for`
+    confere de novo na hora de abrir.
+    """
     from . import config
     mode = (mode or "").strip()
     if mode not in ("auto", "ide", "brain"):
         raise util.BrainError("mode é auto, ide ou brain", code=4)
     updates: dict = {"mode": mode}
     if ide is not None:
-        updates["ide"] = ide.strip()
+        ide = ide.strip()
+        _reject_open_value("editor", ide)
+        updates["ide"] = ide
+    section = inst.cfg.get("open") if isinstance(inst.cfg.get("open"), dict) else {}
+    legacy = (inst.cfg.get("tui") or {}).get("open") if isinstance(inst.cfg.get("tui"), dict) else {}
+    for src in (legacy, section):
+        if not isinstance(src, dict):
+            continue
+        for key, val in src.items():
+            if key in ("mode", "ide") or not isinstance(val, str):
+                continue
+            _reject_open_value(f".{key}", val)
     return config.set_keys(inst, "open", updates)
 
 
@@ -83,14 +137,25 @@ def resolve(inst, rel: str) -> Path:
 
 
 def argv_for(cfg: dict, path: Path, platform: str | None = None) -> list[str]:
-    """Argumentos para abrir `path` no macOS/Linux. No Windows não há argv seguro (tudo passa por cmd.exe): []."""
+    """Argumentos para abrir `path` no macOS/Linux. No Windows não há argv seguro (tudo passa por cmd.exe): [].
+
+    argv[0] só pode ser `open`, `xdg-open` ou cursor/code/zed. Um ide fora da lista
+    levanta BrainError — nunca vira o programa que recebe o arquivo.
+    """
     platform = platform or sys.platform
     app = app_for(cfg, path)
+    if app and not app_allowed(app):
+        raise util.BrainError(f"aplicativo não permitido: {app}", code=4)
     if platform == "darwin":
         return ["open", "-a", app, str(path)] if app else ["open", str(path)]
     if platform.startswith("win"):
         return []
-    return [app, str(path)] if app else ["xdg-open", str(path)]
+    if not app:
+        return ["xdg-open", str(path)]
+    binary = app.lower()
+    if binary not in EDITORS:
+        raise util.BrainError(f"aplicativo não permitido: {app}", code=4)
+    return [binary, str(path)]
 
 
 def _shellexecute(path: Path, app: str = "", shell32=None) -> None:
@@ -118,6 +183,8 @@ def open_file(inst, rel: str) -> str:
     import shutil
     path = resolve(inst, rel)
     app = app_for(inst.cfg, path)
+    if app and not app_allowed(app):
+        raise util.BrainError(f"aplicativo não permitido: {app}", code=4)
     try:
         if util.in_wsl():
             if app and shutil.which(app):
