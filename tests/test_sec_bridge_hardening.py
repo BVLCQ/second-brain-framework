@@ -341,9 +341,9 @@ class BridgeHardeningTests(unittest.TestCase):
                 self.assertTrue(res["fallback_copy"])
                 self.assertTrue(src.exists())
 
-                # Conteúdo idêntico → apaga original e devolve True
-                self.assertTrue(serve._try_move_source(str(src), self.inst, b"conteudo-original-no-disco"))
-                self.assertFalse(src.exists())
+                # Conteúdo idêntico também não apaga por source_path (#245).
+                self.assertFalse(serve._try_move_source(str(src), self.inst, b"conteudo-original-no-disco"))
+                self.assertTrue(src.exists())
 
 
 if __name__ == "__main__":

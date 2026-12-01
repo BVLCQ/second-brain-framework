@@ -413,10 +413,14 @@ class TabReuseNonceAndServeQueryTests(unittest.TestCase):
         osas = [c for c in calls if c[0].endswith("osascript")]
         self.assertEqual(len(osas), 4)
         self.assertEqual(osas[0][-2], "http://127.0.0.1:8787/")
-        self.assertRegex(osas[0][-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+#t=tok1$")
-        self.assertRegex(osas[1][-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+#t=tok1$")
+        self.assertRegex(osas[0][-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+$")
+        self.assertRegex(osas[1][-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+$")
         self.assertNotEqual(osas[0][-1], osas[1][-1])
-        self.assertRegex(osas[2][-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+#onboarding&t=tok1$")
+        self.assertRegex(osas[2][-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+#onboarding$")
+        for call in osas:
+            blob = " ".join(str(part) for part in call)
+            self.assertNotIn("t=", blob)
+            self.assertNotIn("tok1", blob)
         self.assertEqual(osas[3][-1], "file:///tmp/dashboard.html#home")
 
     def test_focus_only_does_not_write_a_url(self):
@@ -453,7 +457,9 @@ class TabReuseNonceAndServeQueryTests(unittest.TestCase):
             self.assertTrue(util.focus_open_tab("http://127.0.0.1:8787/#t=novo", keep_route=True))
         osas = [c for c in calls if c[0].endswith("osascript")]
         self.assertEqual(len(osas), 2)
-        self.assertRegex(osas[1][-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+#todo&t=novo$")
+        self.assertRegex(osas[1][-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+#todo$")
+        self.assertNotIn("t=", osas[1][-1])
+        self.assertNotIn("novo", osas[1][-1])
 
     def test_page_hash_drops_the_token_and_keeps_the_route(self):
         self.assertEqual(util._page_hash("http://127.0.0.1:8787/#todo&t=velho"), "todo")

@@ -404,14 +404,30 @@ def _tab_prefix(url: str) -> str | None:
 
 
 def _page_hash(url: str) -> str:
-    """Rota que sobra no fragmento depois de tirar o token `t=`."""
+    """Rota que sobra no fragmento depois de tirar o token `t=` e o ticket `k=`."""
     frag = urllib.parse.urlsplit(url).fragment
-    return "&".join(p for p in frag.split("&") if p and not p.startswith("t="))
+    return "&".join(p for p in frag.split("&") if p and not p.startswith("t=") and not p.startswith("k="))
+
+
+def _without_session_token(url: str) -> str:
+    """Tira o token longo (`t=`) da URL. O ticket `k=` fica: é de um uso e curta vida.
+
+    O que vai para argv (`osascript`, `/usr/bin/open`) não pode carregar o token da sessão.
+    """
+    if not isinstance(url, str) or not url:
+        return url
+    parts = urllib.parse.urlsplit(url)
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if k != "t"]
+    frag_parts = [p for p in parts.fragment.split("&") if p and not p.startswith("t=")]
+    frag = "&".join(frag_parts)
+    return urllib.parse.urlunsplit((
+        parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(query), frag,
+    ))
 
 
 def _reused_tab_url(url: str, page: str = "") -> str:
     """Garante mudança de query (`?n=<nonce>`) ao reaproveitar aba da ponte local,
-    forçando navegação completa para o boot consumir `#t=` uma única vez.
+    forçando navegação completa para o boot consumir o ticket `k=` (ou um `#t=` colado) uma única vez.
 
     `page` entra no fragmento antes do token, para o boot deixar a rota do dono.
     """
@@ -457,8 +473,10 @@ def focus_open_tab(url: str, *, focus_only: bool = False, keep_route: bool = Fal
     `keep_route`: a ponte subiu de novo — entrega o token novo e conserva a rota da aba.
     Sem os dois: aponta a aba para a URL pedida (onboarding, por exemplo).
     False = não achou em nenhum / sem permissão — quem chama abre normalmente. Nunca abre navegador.
+    O token de sessão (`t=`) é removido antes do argv.
     """
     import subprocess
+    url = _without_session_token(url)
     prefix = _tab_prefix(url)
     if not prefix or sys.platform != "darwin":
         return False
@@ -499,6 +517,7 @@ class _MacOpen(webbrowser.BackgroundBrowser):
     """`/usr/bin/open` (traz o navegador para a frente), depois de tentar reaproveitar a aba do Brain que já está aberta."""
 
     def open(self, url, new=0, autoraise=True):  # noqa: A002
+        url = _without_session_token(url)
         return focus_open_tab(url) or super().open(url, new, autoraise)
 
 
@@ -512,6 +531,7 @@ def open_url(url: str) -> bool:
     (`focus_open_tab`). Segue sendo `webbrowser.open`: um só ponto de abertura, que os testes conseguem interceptar
     — e, interceptado, nunca mexe nas abas do dono."""
     global _MAC_REGISTERED
+    url = _without_session_token(url)
     if sys.platform == "darwin" and os.access("/usr/bin/open", os.X_OK) and not _MAC_REGISTERED:
         webbrowser.register("macos-open", None, _MacOpen("/usr/bin/open"), preferred=True)
         _MAC_REGISTERED = True
