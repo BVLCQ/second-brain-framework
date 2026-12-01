@@ -94,7 +94,10 @@ DEFAULTS: dict = {
             "model": "claude-haiku-5-5", "effort": "",   # modelo e esforço do claude nas ações ⚡ ("" = padrão do claude)
             "open": {}},                  # sinônimo antigo de [open]; extensão → aplicativo
     "open": {"mode": "auto", "ide": ""},  # auto = IDE se houver, senão leitor; ide = aplicativo padrão
-    "backup": {"enabled": False, "max_file_mb": 50, "keep": 8, "weekday": 7},
+    "backup": {"enabled": False, "max_file_mb": 50, "keep": 8, "weekday": 7, "local_dir": ""},
+    # require_signature fica false: os commits deste repo não são assinados. Ligar (ou apontar
+    # allowed_signers/trusted_key) recusa ponta sem assinatura e não move o HEAD.
+    "update": {"require_signature": False, "allowed_signers": "", "trusted_key": ""},
     "views": {"wins_weeks": 8, "timeline_back_days": 90, "timeline_ahead_days": 45,
               "stale_project_days": 14, "aging_warn_days": 7},
 }
@@ -256,7 +259,20 @@ WRITE_VERBS = {"send", "post", "create", "update", "delete", "remove", "move", "
 # nomes de ferramenta que não trazem verbo de escrita óbvio, mas escrevem (lista explícita; some conforme os MCPs que você usa)
 EXTERNAL_WRITE_TOOLS: set[str] = {"mcp__slack__slack_send_message", "mcp__slack__slack_send_message_draft"}
 PLAIN_TOOLS = {"Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "WebFetch", "WebSearch", "Task"}
+# O preset headless deixa estes de fora de propósito: escrita arbitrária e saída para a web.
+# `agent allow` e "liberar sempre" não os recolocam (#214, #227).
+DENIED_PLAIN_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task"})
+SAFE_PLAIN_TOOLS = PLAIN_TOOLS - DENIED_PLAIN_TOOLS
 ALLOW_SCOPES = {"tui": ("tui", "agent_allow"), "runner": ("runner", "allow")}
+# Primeira palavra de um Bash que, com ou sem `:*`, vira shell, interpretador ou saída da máquina.
+# `python*` casa python, python3, python3.12. Vale também com caminho absoluto (`/usr/bin/env`).
+_LAUNCHERS = frozenset({
+    "bash", "sh", "zsh", "dash",
+    "node", "perl", "ruby", "php",
+    "env", "xargs", "find", "awk", "sed",
+    "curl", "wget", "ssh", "scp",
+    "git", "gh", "osascript", "open", "sudo",
+})
 
 
 def _words(name: str) -> set[str]:
@@ -277,27 +293,62 @@ def is_external_write(rule: str) -> bool:
     return bool(_words(tool) & WRITE_VERBS)
 
 
+def bash_program(body: str) -> str:
+    """Primeira palavra de um corpo ``Bash(...)``. O sufixo ``:*`` do prefixo não entra na palavra."""
+    import shlex
+    core = (body or "").strip()
+    if core.endswith(":*"):
+        core = core[:-2].strip()
+    if not core:
+        return ""
+    try:
+        words = shlex.split(core, posix=True)
+    except ValueError:
+        words = core.split()
+    return words[0] if words else ""
+
+
+def is_launcher(program: str) -> bool:
+    """Shell, interpretador ou lançador — inclusive com caminho absoluto (`/usr/bin/env`, `python3.12`)."""
+    from pathlib import Path
+    name = Path(program or "").name.lower()
+    return name in _LAUNCHERS or name.startswith("python")
+
+
 def check_allow_rule(rule: str) -> str:
-    """Valida o formato da regra. Devolve a regra normalizada; levanta BrainError(code=4) se for inválida ou de escrita externa."""
+    """Valida o formato da regra. Devolve a regra normalizada; levanta BrainError(code=4) se for inválida ou de escrita externa.
+
+    Recusa shell/interpretador/lançador (`Bash(bash:*)`, `Bash(/usr/bin/env:*)`) e as ferramentas que o
+    headless deixa de fora (Write, Edit, WebFetch, WebSearch, Task). ``Bash(./brain note:*)`` e MCP de leitura passam."""
     import re
     rule = (rule or "").strip()
     if not rule or "\n" in rule or len(rule) > 300:
         raise util.BrainError("regra de permissão vazia, com quebra de linha ou grande demais", code=4)
+    bare = rule.split("(", 1)[0]
+    if bare in DENIED_PLAIN_TOOLS:
+        raise util.BrainError(
+            f"{bare} não é liberada por aqui — escrita de arquivo, web e Task ficam fora do agente headless",
+            code=4)
     m = re.fullmatch(r"Bash\((.+)\)", rule)
     if m:
         body = m.group(1).strip()
         if not body or ("*" in body and not re.fullmatch(r"[A-Za-z0-9_./-][A-Za-z0-9_./ -]*:\*", body)):
             raise util.BrainError("Bash(*) ou curinga amplo liberaria qualquer comando — escreva o prefixo literal, ex.: Bash(./brain:*)", code=4)
+        prog = bash_program(body)
+        if is_launcher(prog):
+            raise util.BrainError(
+                f"Bash({prog}…) é shell, interpretador ou lançador — não liberaria um comando, liberaria a máquina",
+                code=4)
         return rule
     if re.fullmatch(r"mcp__[A-Za-z0-9_.-]+(__[A-Za-z0-9_.*-]+)?", rule):
         if is_external_write(rule):
             raise util.BrainError(f"{rule} escreve no mundo exterior (enviar, postar, criar, mover…): não é liberada por aqui — "
                                   "isso passa pelas portas (/outbox, /publish, /focus), cada uma com o seu gate", code=4)
         return rule
-    if re.fullmatch(r"(%s)(\(.+\))?" % "|".join(sorted(PLAIN_TOOLS)), rule):
+    if re.fullmatch(r"(%s)(\(.+\))?" % "|".join(sorted(SAFE_PLAIN_TOOLS)), rule):
         return rule
     raise util.BrainError(f"regra inválida: {rule!r} — use Bash(prefixo:*), mcp__servidor__ferramenta ou uma ferramenta "
-                          f"({', '.join(sorted(PLAIN_TOOLS))})", code=4)
+                          f"({', '.join(sorted(SAFE_PLAIN_TOOLS))})", code=4)
 
 
 def _array_span(text: str, start: int) -> int:
@@ -393,9 +444,13 @@ def set_keys(inst, section: str, updates: dict, path_name: str = "brain.toml") -
 
 def add_allow(inst, rule: str, scope: str = "tui") -> tuple[str, bool]:
     """Grava `rule` em [tui].agent_allow (scope tui) ou [runner].allow (scope runner) preservando comentários e o resto do arquivo.
-    Valida o TOML inteiro antes de gravar. Devolve (regra, já_existia)."""
+    Valida o TOML inteiro antes de gravar. Devolve (regra, já_existia).
+
+    Liberar ferramenta é ato do dono presente: o agente (BRAIN_AGENT) e o noturno não gravam (#214)."""
     import json
     import re
+    from . import gates
+    gates.require_owner_present("agent allow")
     if scope not in ALLOW_SCOPES:
         raise util.BrainError(f"scope inválido: {scope!r} — use tui ou runner", code=4)
     rule = check_allow_rule(rule)

@@ -126,8 +126,8 @@ const chip = (level, label) => {
   return '<span class="chip' + (level ? " h-" + esc(level) : "") + '">' + esc(label) + "</span>";
 };
 const idc = id => '<code class="idchip">' + esc(id) + "</code>";
-const aL = id => A[id] ? '<a href="#action/' + id + '">' + idc(id) + "</a>" : idc(id);
-const dL = id => D[id] ? '<a href="#decision/' + id + '">' + idc(id) + "</a>" : idc(id);
+const aL = id => A[id] ? '<a href="#action/' + encodeURIComponent(id) + '">' + idc(id) + "</a>" : idc(id);
+const dL = id => D[id] ? '<a href="#decision/' + encodeURIComponent(id) + '">' + idc(id) + "</a>" : idc(id);
 const pL = (id, long) => P[id] ? '<a href="' + colsHref(id) + '">' + idc(id) + (long ? " " + esc(P[id].title) : "") + "</a>" : esc(id || "—");
 const peL = id => PE[id] ? '<a href="#person/' + encodeURIComponent(id) + '">' + esc(PE[id].name) + "</a>" : esc(id);
 const empty = t => '<div class="empty">' + esc(t) + "</div>";
@@ -928,7 +928,7 @@ V.outbox = (q) => {
     const l = M.outbox.filter(m => s.includes(m.status));
     return panel(t + " · " + l.length, (l.map(m => {
       const perm = safeUrl(m.link);
-      return "<div class=\"msgrow\"><header><b>" + m.id + "</b> → " + esc(m.to_name) + (m.ref ? " · ref " + (A[m.ref] ? aL(m.ref) : m.ref.includes("/") ? readLink(m.ref, "ver origem") : esc(m.ref)) : "") + (m.why ? ' <span class="muted">· ' + esc(m.why) + "</span>" : "") +
+      return "<div class=\"msgrow\"><header><b>" + esc(m.id) + "</b> → " + esc(m.to_name) + (m.ref ? " · ref " + (A[m.ref] ? aL(m.ref) : m.ref.includes("/") ? readLink(m.ref, "ver origem") : esc(m.ref)) : "") + (m.why ? ' <span class="muted">· ' + esc(m.why) + "</span>" : "") +
       (m.sent ? ' <span class="muted">· enviada ' + fmtD(m.sent) + "</span>" : "") +
       (perm ? ' · <a href="' + esc(perm) + '" target="_blank" rel="noopener">permalink</a>' : "") +
       "</header>" + '<div class="msg">' + esc(m.text) + "</div>" + filesBlock(m.files) + "</div>";
@@ -989,7 +989,7 @@ V.feedback = (q) => {
   const row = f => {
     const issueUrl = safeUrl(f.url);
     const commentUrl = safeUrl(f.comment_url);
-    return "<div class=\"msgrow\" data-sel=\"" + esc(f.id) + "\"><header><b>" + f.id + "</b> " + glyph[f.kind] + " " + esc(f.title) + " " +
+    return "<div class=\"msgrow\" data-sel=\"" + esc(f.id) + "\"><header><b>" + esc(f.id) + "</b> " + glyph[f.kind] + " " + esc(f.title) + " " +
       statusChip(f.status) +
       (f.number && issueUrl ? ' · <a href="' + esc(issueUrl) + '" target="_blank" rel="noopener">issue #' + esc(f.number) + "</a>" : "") +
       (f.text_sha ? ' <span class="muted small">hash ' + esc(String(f.text_sha).slice(0, 12)) + "</span>" : "") +
@@ -1018,7 +1018,7 @@ V.feedback = (q) => {
     (all ? panel(doneTitle, done.map(row).join("") || empty("—"), ' style="margin-top:14px"') : "");
 };
 V.health = () => '<div class="pagehead"><div><h1>Saúde</h1><p class="sub">Checagens do brain doctor.</p></div></div>' +
-  panel("", '<ul class="feed health">' + (M.health || []).map((c, i) => '<li class="' + c.level + '" data-sel="health:' + i + '"><span class="hicon">' + ({ok: "✓", warn: "⚠", error: "✗"}[c.level]) + "</span> <b>" + esc(c.title) + "</b> — " + esc(c.detail) + (c.fix ? ' <span class="muted small">· f ' + esc(c.fix.label) + "</span>" : "") + "</li>").join("") + "</ul>");
+  panel("", '<ul class="feed health">' + (M.health || []).map((c, i) => '<li class="' + ((c.level === "ok" || c.level === "warn" || c.level === "error") ? c.level : "warn") + '" data-sel="health:' + i + '"><span class="hicon">' + ({ok: "✓", warn: "⚠", error: "✗"}[((c.level === "ok" || c.level === "warn" || c.level === "error") ? c.level : "warn")]) + "</span> <b>" + esc(c.title) + "</b> — " + esc(c.detail) + (c.fix ? ' <span class="muted small">· f ' + esc(c.fix.label) + "</span>" : "") + "</li>").join("") + "</ul>");
 V["cfg/saude"] = V.health;                      // face Configurações: a mesma régua do doctor
 // os passos da configuração guiada moram aqui: a view só monta o esqueleto, o extra.js preenche pela ponte
 // (/api/onboard/*, os mesmos endpoints do /onboarding). Painel aberto como arquivo: só o aviso de abrir pelo app.
@@ -1426,7 +1426,7 @@ V.project = (q, id) => colsRedirect(id);
 V.goal = (q, id) => colsRedirect(id);
 V.action = (q, id) => {
   const a = A[id]; if (!a) return empty("Ação não encontrada");
-  return '<p class="crumb muted"><a href="#todo">← Tarefas</a></p><div class="pagehead"><div><h1>' + a.id + " · " + esc(a.title) + '</h1>' +
+  return '<p class="crumb muted"><a href="#todo">← Tarefas</a></p><div class="pagehead"><div><h1>' + esc(a.id) + " · " + esc(a.title) + '</h1>' +
     '<div class="sub">' + chip(a.status === "bloqueada" ? "em-risco" : a.open ? "info" : "em-dia", a.status) +
     "<span>dono: " + peL(a.owner) + "</span><span>" + dueTxt(a) + "</span>" + (a.effort_min ? "<span>esforço " + dur(a.effort_min) + "</span>" : "") + (a.project ? "<span>" + pL(a.project, true) + "</span>" : "") + "</div></div>" +
     '<div class="ask-opts"><button class="btn" data-act="edit" data-id="' + esc(a.id) + '">e editar</button>' +
@@ -1438,7 +1438,7 @@ V.action = (q, id) => {
 };
 V.decision = (q, id) => {
   const d = D[id]; if (!d) return empty("Decisão não encontrada");
-  return '<p class="crumb muted"><a href="#decisions">← decisões</a></p><div class="pagehead"><div><h1>' + d.id + " · " + esc(d.title) + "</h1></div></div>" +
+  return '<p class="crumb muted"><a href="#decisions">← decisões</a></p><div class="pagehead"><div><h1>' + esc(d.id) + " · " + esc(d.title) + "</h1></div></div>" +
     panel("", "<p>Decidido por " + d.decided_by.map(peL).join(", ") + " em <b>" + fmtDL(d.date) + "</b>" + (d.project ? " · " + pL(d.project, true) : "") + "</p>" +
     (d.context ? "<p><b>Contexto:</b> " + esc(d.context) + "</p>" : "") + (d.rationale ? "<p><b>Por quê:</b> " + esc(d.rationale) + "</p>" : "") +
     '<p class="muted small">Fonte: ' + esc(d.source_label) + " (" + pathLink(d.source) + ") [" + esc(d.prov) + "]</p>" + filesBlock(d.files) + (d.supersedes ? "<p>Substitui " + dL(d.supersedes) + "</p>" : "") + (d.superseded_by ? '<p class="late">Substituída por ' + dL(d.superseded_by) + "</p>" : ""));
@@ -1448,7 +1448,7 @@ V.search = (q) => {
   const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const hit = s => terms.length && terms.every(t => norm(s).includes(t));
   const res = [];
-  M.actions.forEach(a => hit(a.id + " " + a.title + " " + a.owner_name + " " + (a.project_title || "") + " " + a.how) && res.push(["ação", aL(a.id) + " " + esc(a.title) + ' <span class="muted">' + esc(a.owner_name) + " · " + a.status + "</span>"]));
+  M.actions.forEach(a => hit(a.id + " " + a.title + " " + a.owner_name + " " + (a.project_title || "") + " " + a.how) && res.push(["ação", aL(a.id) + " " + esc(a.title) + ' <span class="muted">' + esc(a.owner_name) + " · " + esc(a.status) + "</span>"]));
   M.decisions.forEach(d => hit(d.id + " " + d.title + " " + d.decided_by_names.join(" ") + " " + d.context) && res.push(["decisão", dL(d.id) + " " + esc(d.title) + ' <span class="muted">' + fmtD(d.date) + " · " + d.decided_by_names.map(esc).join(", ") + "</span>"]));
   M.projects.forEach(p => hit(p.id + " " + p.title + " " + p.deliverables.map(x => x.title).join(" ")) && res.push(["projeto", pL(p.id, true)]));
   M.people.forEach(p => hit(p.name + " " + p.aliases.join(" ") + " " + p.role) && res.push(["pessoa", peL(p.id) + ' <span class="muted">' + esc(p.role) + "</span>"]));
@@ -1876,6 +1876,7 @@ V.ask = (q) => {
   h += panel("Propostas abertas · " + M.proposals.length, M.proposals.length ? M.proposals.map(pr =>
     '<div class="card" style="margin:0 0 10px"><header><span class="ids">' + idc(pr.id) + "</span>" + chip("atencao", pr.kind) + "</header>" +
     '<h3 class="card-title">' + esc(pr.summary) + "</h3>" +
+    (pr.kind === "framework" ? '<div class="msg" style="white-space:pre-wrap"><b>' + esc(pr.issue_title || "") + "</b>\n" + esc(pr.issue_body || "") + (pr.text_sha ? "\n<span class=\"muted small\">hash " + esc(pr.text_sha) + "</span>" : "") + "</div>" : "") +
     '<p class="muted small">' + (pr.target ? "alvo " + esc(pr.target) + " · " : "") + (pr.into ? "em " + esc(pr.into) + " · " : "") +
     "evidência: " + (pr.evidence ? pathLink(pr.evidence) : "—") + "</p>" +
     '<div class="ask-opts"><button class="btn primary" data-acc>aceitar (gate)</button><button class="btn" data-rej>rejeitar</button></div></div>').join("")

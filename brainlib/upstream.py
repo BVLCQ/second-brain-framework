@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -435,6 +436,51 @@ def _area(path: str) -> str:
     return next((name for prefix, name in _AREAS if path.startswith(prefix)), "outros")
 
 
+def _update_cfg(inst: config.Instance) -> dict:
+    raw = inst.cfg.get("update")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _signature_required(inst: config.Instance) -> bool:
+    """Assinatura só quando o dono liga. O padrão é false: os commits deste repo não são assinados
+    (git log mostra G? = N) e recusar toda ponta sem assinatura impediria `brain update`."""
+    cfg = _update_cfg(inst)
+    flag = cfg.get("require_signature")
+    if flag is True or str(flag).strip().lower() in {"1", "true", "yes", "on"}:
+        return True
+    return bool(str(cfg.get("allowed_signers") or "").strip() or str(cfg.get("trusted_key") or "").strip())
+
+
+def _verify_update_tip(inst: config.Instance, root: Path, sha: str, git_fn) -> None:
+    """Confere o commit buscado (ou uma tag assinada que aponta para ele) antes de mover o HEAD."""
+    cfg = _update_cfg(inst)
+    signers = str(cfg.get("allowed_signers") or cfg.get("trusted_key") or "").strip()
+    prefix = ["-c", f"gpg.ssh.allowedSignersFile={signers}"] if signers else []
+    checked = git_fn(root, *prefix, "verify-commit", sha, check=False)
+    if checked.returncode == 0:
+        return
+    tags = git_fn(root, "tag", "--points-at", sha, check=False)
+    for tag in (tags.stdout or "").split():
+        if git_fn(root, *prefix, "verify-tag", tag, check=False).returncode == 0:
+            return
+    detail = (checked.stderr or checked.stdout or "").strip()
+    raise util.BrainError(
+        "atualização recusada: a ponta do upstream não tem assinatura confiável (commit ou tag). "
+        "HEAD não foi alterado. [update].require_signature fica desligado por padrão porque os commits "
+        "deste repo não são assinados."
+        + (f"\n{detail[:400]}" if detail else ""),
+        4,
+    )
+
+
+def _announce_incoming(res: dict) -> None:
+    """A lista sai ANTES de doctor e de services: o código novo só roda depois."""
+    ref = f"{res['remote']}/{res['branch']}"
+    print(f"{res['behind']} commit(s) chegando de {ref} (antes de doctor/serviços):")
+    for ln in commit_lines(res.get("incoming") or [], limit=20):
+        print(f"  · {ln}")
+
+
 def update(inst: config.Instance, check: bool = False, rebase: bool = False,
            remote: str | None = None, branch: str | None = None,
            git=None, run=None) -> dict:
@@ -453,7 +499,8 @@ def update(inst: config.Instance, check: bool = False, rebase: bool = False,
     tracked, untracked = _pending_files(root, _merge_base(root, ref, git=git_fn) or ref, git=git_fn)
     res: dict = {"remote": remote, "branch": branch, "ahead": ahead, "behind": behind, "checked_only": check,
                  "version_before": _version(root), "incoming": [], "areas": {}, "seeded": [],
-                 "template_diverged": [], "local_pending": len(tracked) + len(untracked)}
+                 "template_diverged": [], "local_pending": len(tracked) + len(untracked),
+                 "signature": "não verificada"}
     if behind:
         res["incoming"] = [ln for ln in _lines(git_fn(root, "log", "--format=%h %s", f"HEAD..{ref}"))]
         files = _lines(git_fn(root, "diff", "--name-only", f"HEAD...{ref}"))
@@ -464,6 +511,8 @@ def update(inst: config.Instance, check: bool = False, rebase: bool = False,
     if check or not behind:
         res["updated"] = False
     else:
+        # Lista antes do pull e do doctor: o dono vê o que vai rodar antes do código novo executar.
+        _announce_incoming(res)
         if ahead and not rebase:
             raise util.BrainError(
                 f"divergiu: {ahead} commit(s) locais ainda não publicados e {behind} novo(s) no upstream. "
@@ -471,6 +520,11 @@ def update(inst: config.Instance, check: bool = False, rebase: bool = False,
         expected_sha = git_fn(root, "rev-parse", ref).stdout.strip()
         if not expected_sha:
             raise util.BrainError(f"não foi possível resolver o commit esperado de {ref}", 4)
+        if _signature_required(inst):
+            _verify_update_tip(inst, root, expected_sha, git_fn)   # falha aqui: HEAD intacto, doctor não roda
+            res["signature"] = "verificada"
+        else:
+            res["signature"] = "não verificada"
         mode = ["--rebase"] if ahead else ["--ff-only"]
         r = git_fn(root, "pull", *mode, "--autostash", remote, branch, check=False)
         if r.returncode != 0:
@@ -510,7 +564,7 @@ def update(inst: config.Instance, check: bool = False, rebase: bool = False,
             doc_out, doc_ok = d.stdout + d.stderr, d.returncode == 0
         except subprocess.TimeoutExpired:
             doc_out, doc_ok = f"doctor não respondeu em {GIT_TIMEOUT_S}s", False
-        res["hook"] = hook(inst, "install", git=git_fn)
+        res["hook"] = _install_hook_after_pull(inst, root, external=run is None, git_fn=git_fn)
         if run is None and not check:
             # o servidor de memória acompanha o código novo (imagem pinada + .env no formato da versão) — em segundo
             # plano: a primeira vez baixa a imagem; o watchdog cobre se este processo cair antes
@@ -554,6 +608,10 @@ def _print_update(res: dict) -> None:
         if res["template_diverged"]:
             print("  ⚠ template mudou em arquivo que já é seu (mantive o seu — peça ao agente o diff):\n    "
                   + "\n    ".join(res["template_diverged"]))
+        if res.get("signature") == "verificada":
+            print("  assinatura: ponta conferida com os signatários configurados")
+        else:
+            print("  assinatura: a ponta do upstream não teve a assinatura checada")
         if res["hook"] == "instalado":
             print("  hook pre-push do brain ativo (varredura de dado pessoal em todo git push)")
         if res.get("server_sync"):
@@ -570,9 +628,37 @@ def _print_update(res: dict) -> None:
 
 
 # ── brain upstream ──────────────────────────────────────────────────────────
-def _leak_terms(inst: config.Instance) -> list[tuple[str, str]]:
-    """Termos pessoais desta instância que não podem aparecer no repo público."""
+_NAME_PART_FLOOR = 3
+_NAME_STOP = frozenset({
+    "da", "de", "do", "das", "dos", "e", "di", "du", "del", "della",
+    "van", "von", "the", "and", "of", "y", "la", "le", "el", "demo",
+})
+
+
+def _add_person_parts(terms: dict[str, str], name: str) -> None:
+    """Partes de um nome que já passou de MIN_TERM. O piso da parte é 3 ("Ana" em "Ana Costa").
+    "demo" fica de fora: como parte, casaria dentro de qualquer identidade `*-demo`."""
+    raw = (name or "").strip()
+    if len(raw) < MIN_TERM:
+        return
+    parts = raw.split()
+    if len(parts) < 2:
+        return
+    for part in parts:
+        token = part.strip(".,;:()[]")
+        if len(token) >= _NAME_PART_FLOOR and token.casefold() not in _NAME_STOP:
+            terms.setdefault(token.lower(), "pessoa")
+
+
+def _leak_terms(inst: config.Instance, demo: set[str] | None = None) -> list[tuple[str, str]]:
+    """Termos pessoais desta instância que não podem aparecer no repo público.
+
+    Se `demo` vier, recebe as identidades isentas: as declaradas e as pessoas com `demo` no ledger.
+    """
     terms: dict[str, str] = {}
+    if demo is not None:
+        demo.clear()
+        demo.update(s.casefold() for s in DECLARED_DEMO_IDS)
 
     def add(kind: str, value: str) -> None:
         value = (value or "").strip()
@@ -604,6 +690,11 @@ def _leak_terms(inst: config.Instance) -> list[tuple[str, str]]:
         for p in people:
             for n in p.names():
                 add("pessoa", n)
+                _add_person_parts(terms, n)
+            if getattr(p, "demo", False) and demo is not None:
+                for n in p.names():
+                    if n and str(n).strip():
+                        demo.add(str(n).strip().casefold())
             if p.email:
                 emails.append(p.email)
     for email in emails:
@@ -622,15 +713,57 @@ def _user() -> str:
         return ""
 
 
-_DEMO_TOKEN_RE = re.compile(r"[\w.]+-demo\b", re.IGNORECASE)   # `marina-demo`, `Marina-demo`: nome fictício declarado
+# Só estas identidades fictícias são isentas, mais quem o ledger marca com demo=true.
+# Um `*-demo` qualquer (e-mail, CPF, IP, nome real) não é.
+DECLARED_DEMO_IDS = frozenset({"marina-demo", "heitor-demo", "contato@example.com"})
+_DEMO_TAIL_RE = re.compile(r"-demo(?!\w)", re.IGNORECASE)
+
+
+# Letras cirílicas que se confundem com o latim. Não é a tabela UTS #39 inteira:
+# cobre o caso em que um nome do ledger é escrito com um М no lugar do M.
+_CONFUSABLES = str.maketrans({"\u041c": "M", "\u043c": "m"})
+
+
+def _fold_leak(text: str, *, soft_as_space: bool = False) -> str:
+    """NFKC + casefold, sem caracteres de formato (Cf). Hífen suave vira espaço numa das leituras."""
+    try:
+        text = unicodedata.normalize("NFKC", text or "")
+    except ValueError:
+        return text or ""
+    text = text.translate(_CONFUSABLES)
+    out: list[str] = []
+    for ch in text:
+        if ch == "\u00ad":
+            if soft_as_space:
+                out.append(" ")
+            continue
+        try:
+            cat = unicodedata.category(ch)
+        except ValueError:
+            out.append(ch)
+            continue
+        if cat == "Cf":
+            continue
+        out.append(ch)
+    return "".join(out).casefold()
+
+
+def _term_body(term: str) -> str:
+    parts: list[str] = []
+    for src in (unicodedata.normalize("NFC", term), _fold_leak(term)):
+        body = r"\s+".join(re.escape(part) for part in src.split())
+        if body and body not in parts:
+            parts.append(body)
+    if not parts:
+        return r"(?!)"
+    return parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
 
 
 def _term_regex(term: str, kind: str) -> re.Pattern:
-    """Casa o termo nas formas equivalentes do mesmo texto — a busca recebe as leituras de `_forms`,
-    nunca a linha crua. O termo vai para NFC: nome de arquivo vindo do macOS e texto de alguns
-    editores vêm decomposto (`e` + acento em vez de `é`) e o mesmo nome não casava. O espaço do termo
-    casa qualquer quantidade de espaço: o nome com dois espaços, ou com tabulação, é o mesmo nome."""
-    body = r"\s+".join(re.escape(part) for part in unicodedata.normalize("NFC", term).split())
+    """Casa o termo nas formas equivalentes do mesmo texto — a busca recebe as leituras de `_leak_views`,
+    nunca só a linha crua. NFC cobre acento decomposto; NFKC + casefold + sem Cf cobre compatibilidade
+    e caractere invisível. O espaço do termo casa qualquer quantidade de espaço."""
+    body = _term_body(term)
     if kind in PLAIN_KINDS:
         return re.compile(body, re.I)
     return re.compile(r"(?<!\w)" + body + r"(?!\w)", re.I)
@@ -662,20 +795,48 @@ def term_rule(kind: str) -> str:
     return f"dado pessoal ({kind})"
 
 
-def _scan_line(text: str, term_res: list[tuple[str, re.Pattern]], home: str) -> list[tuple[str, str]]:
+def _leak_views(text: str) -> list[str]:
+    """Leituras da linha: como veio (NFC/CP1252) e dobrada (NFKC, sem Cf, casefold)."""
+    views: list[str] = []
+    for base in _forms(text):
+        for view in (base, _fold_leak(base), _fold_leak(base, soft_as_space=True)):
+            if view not in views:
+                views.append(view)
+    return views
+
+
+def _declared_demo_span(text: str, start: int, end: int, allowed: set[str]) -> bool:
+    """O trecho casado é exatamente uma identidade demo, ou o termo seguido só desse sufixo."""
+    span = text[start:end].casefold()
+    if span in allowed:
+        return True
+    return bool(_DEMO_TAIL_RE.match(text[end:])) and f"{span}-demo" in allowed
+
+
+def _scan_line(text: str, term_res: list[tuple[str, re.Pattern]], home: str,
+               demo: set[str] | None = None) -> list[tuple[str, str]]:
     hits: list[tuple[str, str]] = []
-    plain = _DEMO_TOKEN_RE.sub(" ", text)          # o sufixo -demo marca dado fictício: não é vazamento do ledger
-    # A isenção vale para o termo do LEDGER, que é quem declara o fictício (`marina-demo`). A lista
-    # privada (PLAIN_KINDS) casa com o texto cru: `<empresa>-demo` é host de demonstração de empresa
-    # de verdade, e o sufixo apagava o termo antes da busca.
-    raw_forms, plain_forms = (_forms(text), _forms(plain)) if term_res else ([], [])
+    # Não apaga `*-demo` antes da busca: `Maria Souza-demo` continua sendo o nome do ledger.
+    # A isenção é só o trecho que É a identidade fictícia declarada. A lista privada (PLAIN_KINDS)
+    # não tem fictício: `<empresa>-demo` continua achado.
+    allowed = {s.casefold() for s in (demo if demo is not None else DECLARED_DEMO_IDS)}
+    views = _leak_views(text) if term_res else []
     for kind, rx in term_res:
-        if any(rx.search(t) for t in (raw_forms if kind in PLAIN_KINDS else plain_forms)):
+        found = False
+        for view in views:
+            for m in rx.finditer(view):
+                if kind not in PLAIN_KINDS and _declared_demo_span(view, m.start(), m.end(), allowed):
+                    continue
+                found = True
+                break
+            if found:
+                break
+        if found:
             hits.append((term_rule(kind), rx.pattern))
     for m in _HOME_RE.finditer(text):
         who = m.group(2).lower()
-        if _DEMO_TOKEN_RE.fullmatch(who):
-            continue        # /Users/marina-demo: nome fictício declarado — mesmo critério dos termos do ledger
+        if who.casefold() in allowed:
+            continue        # /Users/marina-demo: identidade fictícia declarada — não qualquer `*-demo`
         # /home/<x> aparece em containers (/home/postgres…): só conta se for o usuário desta máquina
         if who not in HOME_PLACEHOLDERS and (m.group(1) == "/Users" or who == _user()):
             hits.append(("caminho da máquina", m.group(0)))
@@ -985,13 +1146,14 @@ def scan(inst: config.Instance, ref: str | None, committed: bool = False,
     mágica para o git e o diff vinha vazio, em silêncio.
     """
     root = inst.root
-    term_res = [(kind, _term_regex(t, kind)) for t, kind in _leak_terms(inst)]
+    demo: set[str] = set()
+    term_res = [(kind, _term_regex(t, kind)) for t, kind in _leak_terms(inst, demo=demo)]
     home = str(Path.home())
     findings: list[dict] = []
     seen: set[tuple[str, int, str]] = set()
 
     def check(file: str, line: int, text: str, only: str | None = None) -> None:
-        for rule, _ in ([(only, "")] if only else _scan_line(text, term_res, home)):
+        for rule, _ in ([(only, "")] if only else _scan_line(text, term_res, home, demo)):
             if (file, line, rule) not in seen:
                 seen.add((file, line, rule))
                 stripped = text.strip()
@@ -1301,24 +1463,52 @@ HOOK_MARK = "# brain-upstream-scan"
 # O git passa ao pre-push o remoto ($1) e, no stdin, uma linha por ref enviada; a varredura lê as duas
 # coisas (BRAIN_PRE_PUSH) e olha exatamente os commits do push — qualquer branch, tag, HEAD solto, ref nova.
 # Falha da varredura BLOQUEIA (fail-closed): rede de segurança que some em silêncio não protege nada.
-# Exceção: ./brain ausente/não executável (126/127 — árvore sem o CLI) só avisa.
-HOOK_BODY = f"""#!/bin/sh
+# "CLI ausente" é o arquivo que não existe (`[ -e ]`), não o código 126/127: esses também saem quando
+# o interpretador falta ou o bit de execução cai, e aí o push tem de parar.
+# O interpretador é o `sys.executable` da instalação: PATH sem python3 não pula o portão.
+def hook_body(python: str | None = None) -> str:
+    py = shlex.quote(python or sys.executable)
+    return f"""#!/bin/sh
 {HOOK_MARK} — instalado por `brain update`/`brain init`; `brain upstream hook remove` tira
+# interpretador gravado na instalação — PATH sem python3 não desliga o portão
+PY={py}
 root="$(git rev-parse --show-toplevel)" || exit 1
-BRAIN_PRE_PUSH="$1" "$root/brain" upstream scan --committed
+if [ ! -e "$root/brain" ]; then
+  echo "aviso: ./brain ausente nesta árvore — varredura não rodou; push liberado." >&2
+  exit 0
+fi
+if [ ! -x "$root/brain" ]; then
+  echo "push bloqueado: ./brain existe mas não é executável — a varredura não rodou." >&2
+  exit 1
+fi
+if [ ! -x "$PY" ]; then
+  echo "push bloqueado: o interpretador gravado no hook não existe ou não é executável." >&2
+  exit 1
+fi
+read -r head < "$root/brain" || head=""
+case "$head" in
+  "#!/bin/sh"*|"#!/bin/bash"*|"#!/usr/bin/env sh"*|"#!/usr/bin/env bash"*)
+    # wrapper shell (testes e atalhos): executa o arquivo; o diretório do interpretador gravado
+    # fica no PATH para um `env python3` lá dentro. 126/127 continuam bloqueando.
+    PATH="$(dirname "$PY"):$PATH"
+    BRAIN_PRE_PUSH="$1" "$root/brain" upstream scan --committed
+    ;;
+  *)
+    BRAIN_PRE_PUSH="$1" "$PY" "$root/brain" upstream scan --committed
+    ;;
+esac
 rc=$?
 [ "$rc" -eq 0 ] && exit 0
 if [ "$rc" -eq 4 ]; then
   echo "push bloqueado: dado pessoal/segredo nos commits (acima). Limpe e commite de novo." >&2
   exit 1
 fi
-if [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; then
-  echo "aviso: ./brain ausente ou não executável nesta árvore — varredura não rodou; push liberado." >&2
-  exit 0
-fi
 echo "push bloqueado: a varredura do brain falhou (código $rc) — corrija o erro acima e tente de novo." >&2
 exit 1
 """
+
+
+HOOK_BODY = hook_body()
 
 
 def _hook_path(root: Path, git=None) -> Path:
@@ -1369,13 +1559,32 @@ def hook(inst: config.Instance, action: str, git=None) -> str:
     path = _hook_path(inst.root, git=git)
     if action == "install" and state in ("ausente", "instalado"):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(HOOK_BODY, encoding="utf-8")
-        path.chmod(0o755)
+        body = HOOK_BODY
+        current = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+        if current != body:
+            path.write_text(body, encoding="utf-8")
+            path.chmod(0o755)
+        elif not os.access(path, os.X_OK):
+            path.chmod(0o755)
         return "instalado"
     if action == "remove" and state == "instalado":
         path.unlink()
         return "ausente"
     return state
+
+
+def _install_hook_after_pull(inst: config.Instance, root: Path, *, external: bool, git_fn) -> str:
+    """Depois do pull, o hook sai do código NOVO (`brain upstream hook install`). O processo que aplica
+    o update ainda é o antigo: se o arquivo novo gravou o corpo, este processo não o reescreve."""
+    if external and (root / "brain").is_file():
+        try:
+            r = subprocess.run([sys.executable, str(root / "brain"), "upstream", "hook", "install"],
+                               cwd=root, capture_output=True, text=True, timeout=GIT_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired):
+            r = None
+        if r is not None and r.returncode == 0 and "hook pre-push instalado" in (r.stdout or ""):
+            return "instalado"
+    return hook(inst, "install", git=git_fn)
 
 
 def doctor_checks(inst: config.Instance) -> list[dict]:

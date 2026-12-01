@@ -132,11 +132,11 @@ class RunnerSandboxSecurityTests(unittest.TestCase):
             self.assertFalse(any(".hermes" in x or ".claude" in x for x in abs_d))
 
     def test_check_allow_rule_rejects_wildcard_bash(self):
-        for bad in ("Bash(*:*)", "Bash(*)", "Bash(* *)", "Bash(**)", "Bash(sh*:*)", "Bash(git* *:*)", "Bash(:*)", "Bash(   )"):
+        for bad in ("Bash(*:*)", "Bash(*)", "Bash(* *)", "Bash(**)", "Bash(sh*:*)", "Bash(git* *:*)", "Bash(:*)", "Bash(   )", "Bash(git status:*)", "Bash(bash:*)"):
             with self.assertRaises(util.BrainError, msg=bad) as cm:
                 config.check_allow_rule(bad)
             self.assertEqual(cm.exception.code, 4)
-        for ok in ("Bash(./brain:*)", "Bash(./brain add:*)", "Bash(git status:*)", "Bash(echo dono)"):
+        for ok in ("Bash(./brain:*)", "Bash(./brain add:*)", "Bash(echo dono)"):
             self.assertEqual(config.check_allow_rule(ok), ok)
 
 

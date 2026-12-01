@@ -34,6 +34,17 @@ HEADLESS_ENV_DENIES: tuple[str, ...] = (
     "Bash(*env -u*)",
     "Bash(printenv*)",
 )
+# O agente headless não reescreve o universo observável (#224).
+WATCH_MUTATION_DENIES: tuple[str, ...] = (
+    "Bash(./brain watch add*)",
+    "Bash(./brain watch edit*)",
+    "Bash(./brain watch remove*)",
+    "Bash(./brain watch forget*)",
+    "Edit(/config/watch.toml)",
+    "Write(/config/watch.toml)",
+    "Edit(**/config/watch.toml)",
+    "Write(**/config/watch.toml)",
+)
 # Flags de bypass total dos presets não-claude: nunca sobem no noturno.
 BYPASS_FLAGS: frozenset[str] = frozenset({
     "--force",
@@ -97,6 +108,11 @@ def filtered_mcp_allow(cfg: dict, *, include_tui: bool = False, extra: list[str]
             continue
         if rule.startswith("mcp__") and config.is_external_write(rule) and rule not in door:
             continue
+        if rule not in door:
+            try:
+                config.check_allow_rule(rule)
+            except util.BrainError:
+                continue
         out.append(rule)
     return out
 
@@ -108,7 +124,7 @@ def disallowed_tools(cfg: dict) -> list[str]:
     from . import perms
     door = set(door_allow(cfg))
     mcp_deny = [pat for pat in MCP_WRITE_DENY_PATTERNS if not any(fnmatch.fnmatchcase(d, pat) for d in door)]
-    return [*perms.DENY, *HEADLESS_ENV_DENIES, *mcp_deny]
+    return [*perms.DENY, *HEADLESS_ENV_DENIES, *WATCH_MUTATION_DENIES, *mcp_deny]
 
 
 def preset_argv(name: str, cfg: dict, prompt: str, *, night: bool = True) -> list[str] | None:

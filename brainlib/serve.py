@@ -29,11 +29,30 @@ from pathlib import Path
 from . import __version__, config, util
 
 INBOX_UPLOAD_MAX = 50 * 1024 * 1024  # 50 MB por upload para a inbox via ponte
-CSP = (
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "connect-src 'self'; img-src 'self' data:; font-src 'self' data:; "
-    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-)
+# /api/open só entrega estes tipos ao abridor do sistema. O resto (script, atalho,
+# pacote, app) fica no vault — o painel não lança.
+OPEN_EXTS = frozenset({
+    ".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".csv", ".json",
+})
+LAUNCH_TTL_S = 30.0
+_csp_cache = None
+
+
+def content_security_policy() -> str:
+    """Cabeçalho CSP com o hash de cada painel. script-src não leva unsafe-inline."""
+    global _csp_cache
+    from . import panelcsp, render
+    files = [render.ASSET, render.PORTFOLIO_ASSET]
+    try:
+        key = tuple(item.stat().st_mtime_ns for item in files)
+        if _csp_cache is not None and _csp_cache[0] == key:
+            return _csp_cache[1]
+        htmls = [item.read_text(encoding="utf-8") for item in files]
+    except OSError:
+        key, htmls = None, []
+    policy = panelcsp.header_for(htmls)
+    _csp_cache = (key, policy)
+    return policy
 
 # (comando, subcomando | None) que o painel emite — nada além disso passa pela ponte.
 # Tudo que muda o mundo exterior continua nos gates do próprio CLI (--quote, aprovações).
@@ -61,7 +80,7 @@ ALLOWED: dict[str, set[str] | None] = {
     "note": {"add"},
     "proposal": {"accept", "reject"},
     "feedback": {"add", "push", "sync", "withdraw", "retract"},  # porta 7: o dono registra/publica/retira/retrata/confere pelo painel
-    "files": {"set"},                               # como o painel abre arquivo do vault
+    "files": None,                                  # só --mode; --ide fica no terminal (#218)
     "doctor": None,                                 # cfg/saude 'testar online': leitura, sem escrita
 }
 DENY_HINT = "fora da allowlist da ponte — rode no terminal se for o caso"
@@ -88,6 +107,19 @@ def _default_update_cmd(inst, on_line) -> int:
     return proc.wait()
 
 
+def open_serve_log(logs: Path):
+    """Abre vault/logs/serve.log em 0600. A pasta logs fica 0700 — o umask não afrouxa."""
+    logs.mkdir(parents=True, exist_ok=True)
+    os.chmod(logs, 0o700)
+    log = logs / "serve.log"
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except OSError:
+        os.chmod(log, 0o600)
+    return os.fdopen(fd, "ab")
+
+
 def _default_restart(state: _State) -> None:
     from .tui.bridge import FRAMEWORK
     port = state.port or (state.httpd.server_address[1] if state.httpd is not None else 8787)
@@ -98,9 +130,7 @@ def _default_restart(state: _State) -> None:
         finally:
             state.httpd.server_close()
     unregister(state.inst)
-    log = state.inst.logs / "serve.log"
-    state.inst.logs.mkdir(parents=True, exist_ok=True)
-    with open(log, "ab") as fh:
+    with open_serve_log(state.inst.logs) as fh:
         subprocess.Popen(
             [sys.executable, str(FRAMEWORK / "brain"), "serve", "--port", str(port)],
             cwd=str(state.inst.root),
@@ -126,6 +156,71 @@ class _State:
         self.update_active: str | None = None
         self.update_cmd_fn = update_cmd_fn or _default_update_cmd
         self.restart_fn = restart_fn or (lambda: _default_restart(self))
+        self.launch_lock = threading.Lock()
+        self.launch_tickets: dict[str, float] = {}
+
+
+def mint_launch_ticket(state: _State, now: float | None = None) -> str:
+    """Ticket de um uso, cerca de 30 s. O navegador troca isto pelo token de sessão."""
+    now = time.monotonic() if now is None else now
+    ticket = secrets.token_urlsafe(18)
+    with state.launch_lock:
+        dead = [k for k, exp in state.launch_tickets.items() if exp <= now]
+        for k in dead:
+            del state.launch_tickets[k]
+        state.launch_tickets[ticket] = now + LAUNCH_TTL_S
+    return ticket
+
+
+def redeem_launch_ticket(state: _State, ticket: str, now: float | None = None) -> str | None:
+    """Consome o ticket uma vez. Fora do prazo ou na segunda vez, devolve None."""
+    if not isinstance(ticket, str) or not ticket or len(ticket) > 200:
+        return None
+    now = time.monotonic() if now is None else now
+    with state.launch_lock:
+        exp = state.launch_tickets.pop(ticket, None)
+    if exp is None or now > exp:
+        return None
+    return state.token
+
+
+def launch_browser_url(panel_url: str, page: str = "") -> str:
+    """URL para o navegador: só um ticket de uso único, nunca o token de sessão."""
+    import urllib.parse
+    import urllib.request
+    parts = urllib.parse.urlsplit(panel_url)
+    base = f"{parts.scheme}://{parts.netloc}/"
+    page = (page or "").strip().lstrip("#")
+    tok = ""
+    for bit in parts.fragment.split("&"):
+        if bit.startswith("t=") and len(bit) > 2:
+            tok = bit[2:]
+            break
+    ticket = ""
+    if tok and parts.hostname == "127.0.0.1" and parts.port:
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{parts.port}/api/launch/mint",
+                data=b"{}",
+                headers={
+                    "Host": f"127.0.0.1:{parts.port}",
+                    "Content-Type": "application/json",
+                    "X-Brain-Token": tok,
+                },
+                method="POST",
+            )
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=2) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("ticket"), str):
+                ticket = data["ticket"]
+        except Exception:  # noqa: BLE001 — sem ticket, abre sem segredo
+            ticket = ""
+    # k= na query (a página lê location.search). O fragmento é só a rota — sem t=.
+    url = f"{base}?k={ticket}" if ticket else base
+    if page:
+        url += "#" + page
+    return url
 
 
 ICON_ROUTES = {"/brain.svg": "ICON_SVG", "/brain-mark.svg": "ICON_MARK", "/brain-hero.svg": "ICON_HERO"}
@@ -222,6 +317,37 @@ def _rule_share(args: list[str]) -> bool:
     return pos is not None and len(pos) <= 1
 
 
+def _rule_files(args: list[str]) -> bool:
+    """`files set --mode auto|ide|brain`. `--ide` não passa pela ponte (#218)."""
+    if len(args) < 2 or args[1] != "set":
+        return False
+    if any(a == "--ide" or a.startswith("--ide=") for a in args[2:]):
+        return False
+    if args == ["files", "set"]:          # sonda de cobertura; o CLI exige --mode na hora
+        return True
+    mode = None
+    i = 2
+    while i < len(args):
+        tok = args[i]
+        if tok == "--mode":
+            if mode is not None or i + 1 >= len(args):
+                return False
+            mode = args[i + 1]
+            i += 2
+            continue
+        if tok.startswith("--mode="):
+            if mode is not None:
+                return False
+            mode = tok.split("=", 1)[1]
+            i += 1
+            continue
+        return False
+    # sem flag: sonda de cobertura do painel (`files set`). A CLI exige --mode.
+    if mode is None:
+        return len(args) == 2
+    return mode in {"auto", "ide", "brain"}
+
+
 ALLOWED_RULES: dict[str, Callable[[list[str]], bool]] = {
     "doctor": _rule_doctor,
     "render": _rule_render,
@@ -229,6 +355,7 @@ ALLOWED_RULES: dict[str, Callable[[list[str]], bool]] = {
     "progress": _rule_progress,
     "delivery": _rule_delivery,
     "share": _rule_share,
+    "files": _rule_files,
 }
 
 
@@ -326,16 +453,14 @@ def _write_inbox_exclusive(dest_dir: Path, filename: str, data: bytes) -> Path |
 
 
 def _try_move_source(source_path: str, inst, data: bytes) -> bool:
-    """Remove o original apenas quando é arquivo regular dentro de HOME, fora do vault/instância e idêntico byte a byte."""
-    if not source_path:
-        return False
-    removed, _refused = _delete_original_paths([source_path], data, inst)
-    return bool(removed)
+    """O caminho que o cliente manda não autoriza apagar (#245). Sempre False."""
+    return False
 
 
 # Mover por busca: quando o navegador não entrega o caminho do arrastado (nunca entrega),
-# a ponte procura o original NO DISCO e apaga após a cópia — só sob conteúdo idêntico byte
-# a byte. Localizar por nome usa o índice do sistema quando existe (Spotlight/mdfind no
+# a ponte procura o original NO DISCO e devolve candidato — não apaga. A exclusão é
+# /api/inbox/remove, depois da confirmação, e só com conteúdo idêntico byte a byte.
+# Localizar por nome usa o índice do sistema quando existe (Spotlight/mdfind no
 # macOS — a HOME de uma máquina de dev tem milhões de arquivos; varrer tudo levaria minutos)
 # e cai numa varredura podada (sem ocultos/Library, com teto) quando não existe.
 # `[serve].move_search` no brain.toml: true (padrão) | false (desliga; fica a pasta concedida
@@ -530,7 +655,10 @@ def _inbox_copy_bytes(inst, inbox_name: str) -> bytes | None:
 def _delete_original_paths(paths: list[str], data: bytes, inst) -> tuple[list[str], list[dict]]:
     """Apaga originais escolhidos no painel — cada caminho revalidado NA HORA:
     arquivo regular, não-symlink, dentro de HOME, fora da instância/vault e com
-    conteúdo idêntico byte a byte à cópia da inbox. Devolve (apagados, recusas)."""
+    conteúdo idêntico byte a byte à cópia da inbox. Arquivo vazio não autoriza
+    apagar (a igualdade seria verdade para todo arquivo vazio). Devolve (apagados, recusas)."""
+    if not data:
+        return [], [{"path": raw, "reason": "arquivo vazio não autoriza apagar"} for raw in paths]
     home = Path.home().resolve()
     removed, refused = [], []
     for raw in paths:
@@ -571,7 +699,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Cabeçalhos de segurança em TODA resposta: o painel vivo não pode ser
         embebido (clickjacking numa aba maliciosa dispararia escritas suas)."""
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", content_security_policy())
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
 
@@ -594,11 +722,24 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _html(self, text: str):
+        from . import panelcsp
+        csp = None
+        try:
+            text = panelcsp.stamp(text)
+            csp = panelcsp.header_for([text])
+        except ValueError:
+            csp = None
         body = text.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self._sec()
+        if csp:
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", csp)
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+        else:
+            self._sec()
         self.end_headers()
         self.wfile.write(body)
 
@@ -767,17 +908,48 @@ class _Handler(BaseHTTPRequestHandler):
             return
         rel = str(req.get("rel") or "")
         try:
+            path = opener.resolve(self.state.inst, rel)
+        except util.BrainError as e:
+            self._json(403 if getattr(e, "code", 4) != 3 else 404, {"ok": False, "error": str(e)})
+            return
+        if path.suffix.lower() not in OPEN_EXTS:
+            self._json(403, {"ok": False, "error": "esse tipo de arquivo não abre pelo painel"})
+            return
+        try:
             app = opener.open_file(self.state.inst, rel)
         except util.BrainError as e:
             self._json(403 if getattr(e, "code", 4) != 3 else 404, {"ok": False, "error": str(e)})
             return
         self._json(200, {"ok": True, "app": app})
 
+    def _launch_redeem(self) -> None:
+        """Troca o ticket de abertura pelo token de sessão. Um uso, sem o token na URL."""
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://127.0.0.1:{self.state.port}":
+            self._deny(403, "origin de fora — a ponte só aceita o próprio painel")
+            return
+        req = self._read_json_body()
+        if req is None:
+            return
+        token = redeem_launch_ticket(self.state, str(req.get("ticket") or ""))
+        if not token:
+            self._json(403, {"ok": False, "error": "ticket ausente, vencido ou já usado"})
+            return
+        self._json(200, {"ok": True, "token": token})
+
+    def _launch_mint(self) -> None:
+        self._json(200, {"ok": True, "ticket": mint_launch_ticket(self.state)})
+
     def do_POST(self):                                  # noqa: N802
         try:
+            path = self.path.split("?", 1)[0]
+            if path == "/api/launch":
+                if not self._guard(token_required=False):
+                    return
+                self._launch_redeem()
+                return
             if not self._guard():
                 return
-            path = self.path.split("?", 1)[0]
             if path.startswith("/api/onboard/"):
                 self._onboard_post(path.removeprefix("/api/onboard/"))
                 return
@@ -795,6 +967,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/open":
                 self._open_post()
+                return
+            if path == "/api/launch/mint":
+                self._launch_mint()
                 return
             if path != "/api/cmd":
                 self._deny(404, "rota desconhecida")
@@ -859,7 +1034,7 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed is None:
             self._deny(400, "multipart/form-data inválido ou campo file ausente")
             return
-        raw_filename, file_bytes, mode, source_path = parsed
+        raw_filename, file_bytes, mode, _source_path = parsed
         if mode not in ("copy", "move"):
             self._deny(400, "mode inválido — use copy ou move")
             return
@@ -874,22 +1049,17 @@ class _Handler(BaseHTTPRequestHandler):
                 self._deny(400, "nome de arquivo inválido — só caminhos dentro da inbox são aceitos")
                 return
             if mode == "move":
-                moved = _try_move_source(source_path, inst, file_bytes)
-                moved_from = source_path if moved else None
-                candidates: list[dict] = []
-                search = False
-                search_complete = True
-                if not moved:
-                    # navegador não entrega o caminho: procura o original no disco.
-                    # Único candidato idêntico → apaga; mais de um → o painel pergunta.
+                # O caminho do cliente e o acerto único da busca não autorizam apagar.
+                # Tudo vira candidato; quem apaga é /api/inbox/remove, depois da confirmação.
+                # Upload vazio não vira candidato: arquivo vazio em HOME não é "o original".
+                if not file_bytes:
+                    hits, search_complete, search = [], True, False
+                else:
                     hits, search_complete, search = _find_originals(raw_filename, file_bytes, inst)
-                    if len(hits) == 1:
-                        removed, _refused = _delete_original_paths([hits[0]["path"]], file_bytes, inst)
-                        moved = bool(removed)
-                        moved_from = hits[0]["path"] if moved else None
-                    elif len(hits) > 1:
-                        candidates = hits
-                fallback_copy = not moved
+                moved = False
+                moved_from = None
+                candidates = hits
+                fallback_copy = True
             else:
                 moved = False
                 moved_from = None
@@ -1273,6 +1443,17 @@ def unregister(inst) -> None:
             pass
 
 
+def panel_banner(port: int, token: str, *, tty: bool) -> str:
+    """Linha que o serve imprime. Sem TTY, sem `#t=` — o log não leva o token."""
+    base = f"http://127.0.0.1:{port}/"
+    shown = f"{base}#t={token}" if tty else base
+    return (
+        "✓ ponte CLI no ar (Ctrl+C encerra)\n"
+        f"  {shown}\n"
+        "  file:// continua retrato: comandos só copiam"
+    )
+
+
 def serve(inst, port: int = 8787, open_browser: bool = False) -> int:
     if util.is_nightly():
         raise util.BrainError("o noturno nunca serve — a ponte CLI exige o dono presente", 3)
@@ -1290,11 +1471,14 @@ def serve(inst, port: int = 8787, open_browser: bool = False) -> int:
     registered = register(inst, url, actual_port)
     from . import services as _services
     _services.kick(inst, reason="open")
-    print(f"✓ ponte CLI no ar (Ctrl+C encerra)\n  {url}\n  file:// continua retrato: comandos só copiam")
+    # Fora do terminal o token não vai para o stdout (o log da ponte é um arquivo).
+    base = f"http://127.0.0.1:{actual_port}/"
+    print(panel_banner(actual_port, token, tty=sys.stdout.isatty()))
     if not registered:
         print("  ⚠ outra ponte desta instância já está no ar: esta não vira a ponte do app (só esta URL)")
     if open_browser:
-        util.open_url(url)
+        ticket = mint_launch_ticket(state)
+        util.open_url(f"{base}?k={ticket}")
     def _sair(*_a):
         raise KeyboardInterrupt                  # SIGTERM/SIGINT caem no mesmo caminho de limpeza
 

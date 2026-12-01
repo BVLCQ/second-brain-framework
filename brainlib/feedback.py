@@ -48,6 +48,20 @@ def public_sha(f) -> str:
     return util.sha(public_text(f))
 
 
+def proposal_text_sha(title: str, body: str) -> str:
+    """Hash do texto público exato da proposta framework (título + corpo crus, como vão para a issue)."""
+    return util.sha(f"{(title or '').strip()}\n\n{(body or '').strip()}")
+
+
+def text_sha_matches(got: str, want: str) -> bool:
+    g, w = (got or "").strip().lower(), (want or "").strip().lower()
+    if not g or not w:
+        return False
+    if g == w:
+        return True
+    return len(g) > len(w) and g.startswith(w) and all(c in "0123456789abcdef" for c in g)
+
+
 def _as_feedback(kind: str, title: str, body: str, proposal: str = ""):
     return type("F", (), {"kind": kind, "title": title, "body": body, "proposal": proposal})()
 
@@ -352,6 +366,7 @@ def push(brain: Brain, fid: str, *, approval: str = "", by: str = "owner") -> di
                               f"`brain feedback push {fid} --approval ok` de novo", code=4) from e
     try:
         url = util.require_http_url(res.get("url", ""), "url")
+        schema.check_issue_url(url, int(res["number"]), brain.inst.cfg["feedback"]["repo"])
     except util.BrainError as e:
         num = res.get("number")
         num_hint = num if num is not None else "<n>"
@@ -407,11 +422,16 @@ def retract(brain: Brain, fid: str, *, mode: str, reason: str, body: str | None 
         if body is not None and body.strip():
             raise util.BrainError(f"{fid}: --withdraw não altera o corpo da issue — use --correct para corrigir texto",
                                   code=2)
-        if by == "agent":
+        if util.is_agent() and not util.is_nightly():
+            by = "agent"
+        if by == "agent" or (util.is_agent() and not util.is_nightly()):
             if f.added_by != "agent" and f.pushed_by != "agent":
                 raise util.BrainError(f"{fid}: agente só pode retratar issue criada ou publicada por agente", code=4)
             if not evidence:
                 raise util.BrainError(f"{fid}: retratar como agente exige evidência (--evidence ou --source)", code=4)
+            by = "agent"
+        elif not util.is_nightly():
+            gates.require_owner_present(f"feedback retract {fid}")
 
     comment_body = (f"Retratado pelo Segundo Cérebro: {reason}" if mode == "withdraw"
                     else f"Texto corrigido pelo Segundo Cérebro: {reason}")
@@ -446,6 +466,7 @@ def retract(brain: Brain, fid: str, *, mode: str, reason: str, body: str | None 
                               "issues no repo de [feedback] e tente de novo (o valor nunca aparece no chat)", code=4)
 
     repo = brain.inst.cfg["feedback"]["repo"]
+    schema.check_issue_url(f.url or "", f.number, repo)
     net_kw = {"urlopen": urlopen} if urlopen is not None else {}
     try:
         if mode == "withdraw":
@@ -486,17 +507,23 @@ def retract(brain: Brain, fid: str, *, mode: str, reason: str, body: str | None 
     })
 
 
-def from_proposal(brain: Brain, pid: str, *, approval: str = "ok") -> tuple[str | None, str]:
+def from_proposal(brain: Brain, pid: str, *, approval: str = "ok", text_sha: str = "") -> tuple[str | None, str]:
     """Proposta `framework` aceita → issue no repo do framework. → (FB-####, aviso).
 
-    O "aceito" do dono é a aprovação do texto (ele o viu na proposta). Nunca falha o aceite: sem token,
-    rede, dado do dono no texto ou título repetido, o FB fica `pendente` (ou nem nasce) e o aviso diz o
-    que falta — `brain feedback push FB-#### --approval ok` resolve depois."""
+    O aceite só publica se `text_sha` for o hash do título e do corpo que o dono viu. Sem esse hash,
+    ou com hash velho, nada sobe. Sem token, rede ou dado do dono no texto, o FB fica `pendente`
+    (ou nem nasce) e o aviso diz o que falta."""
     p = brain.state.proposals[pid]
     if p.kind != "framework":
         return None, ""
     if p.feedback:
         return p.feedback, ""
+    want = proposal_text_sha(p.issue_title, p.issue_body)
+    if not text_sha_matches(text_sha, want):
+        return None, (
+            "⚠ a issue não foi publicada: o aceite não está amarrado ao texto público "
+            f"(hash ausente ou diferente de {want})."
+        )
     try:
         public_text_guard(brain.inst, p.issue_title, p.issue_body)
         fb = add(brain, "sugestao", p.issue_title, p.issue_body, by="owner", prov="declarado",
@@ -662,12 +689,15 @@ def cli(args, brain: Brain) -> None:
         else:
             _out(args, ev, f"✓ {line(brain.state.feedbacks[args.id])}")
     elif c == "pushed":
+        gates.require_owner_present(f"feedback pushed {args.id}")
         _need(brain, args.id)
         url = util.require_http_url(args.url, "--url")
+        url = schema.check_issue_url(url, args.number, brain.inst.cfg["feedback"]["repo"])
         brain.record_one({"type": "feedback.pushed", "id": args.id, "by": "owner",
                           "data": {"number": args.number, "url": url}})
         print(f"✓ {line(brain.state.feedbacks[args.id])}")
     elif c == "failed":
+        gates.require_owner_present(f"feedback failed {args.id}")
         _need(brain, args.id)
         brain.record_one({"type": "feedback.failed", "id": args.id, "by": "system",
                           "data": {"error": args.error}})

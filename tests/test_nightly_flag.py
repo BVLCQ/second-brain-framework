@@ -1,4 +1,8 @@
-"""`BRAIN_NIGHTLY` lido por um ponto só (`util.is_nightly`) — qualquer valor truthy é noturno, não só "1" (#134)."""
+"""`BRAIN_NIGHTLY` lido por um ponto só (`util.is_nightly`).
+
+Falha fechada (#232): só ``0``/``false``/``no``/``off`` (e vazio/ausente) desligam.
+Qualquer outro valor não vazio — ``true``, ``2``, ``não``, ``enabled`` — conta como noturno.
+"""
 from __future__ import annotations
 
 import json
@@ -19,7 +23,7 @@ from brainlib import config, util                                     # noqa: E4
 from brainlib.core import Brain                                       # noqa: E402
 
 TRUTHY = ("1", "true", "TRUE", "True", "yes", "on", " yes ", "1 ")
-FALSY = (None, "", "0", "false", "no", "off", "não")
+FALSY = (None, "", "0", "false", "FALSE", "no", "off", " off ")
 
 
 @contextmanager
@@ -55,6 +59,11 @@ class IsNightlyTest(unittest.TestCase):
         for v in TRUTHY:
             with self.subTest(v=v), _nightly(v):
                 self.assertTrue(util.is_nightly())
+
+    def test_unrecognised_values_fail_closed(self):
+        for v in ("y", "enabled", "2", "não", "sim", "t", "ligado"):
+            with self.subTest(v=v), _nightly(v):
+                self.assertTrue(util.is_nightly(), v)
 
     def test_falsy_and_unset(self):
         for v in FALSY:

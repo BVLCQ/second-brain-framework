@@ -389,7 +389,10 @@ class OpenTests(unittest.TestCase):
                 mock.patch.object(util, "open_url", side_effect=opened.append), \
                 contextlib.redirect_stdout(io.StringIO()):
             self._open()
-        self.assertEqual(opened, ["http://127.0.0.1:8787/#onboarding&t=abc"])   # F8: wizard é modo do painel (hash `onboarding`, token como t=)
+        self.assertEqual(len(opened), 1)
+        self.assertIn("#onboarding", opened[0])
+        self.assertNotIn("t=", opened[0])          # o token longo não vai na URL que o navegador recebe
+        self.assertNotIn("abc", opened[0])
 
     def test_configured_instance_opens_the_panel(self):
         from unittest import mock

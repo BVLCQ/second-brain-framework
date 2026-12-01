@@ -104,6 +104,15 @@ class Brain:
                                                        or (t == "focus.applied" and mode == "google")):
             raise util.BrainError(f"{t}: proibido no noturno — exige o dono presente (aprovação/envio/publicação)",
                                   code=4)
+        if util.is_agent() and ev["by"] == "owner":
+            raise util.BrainError(f"{t}: by=owner recusado — o agente não fala pelo dono (BRAIN_AGENT)", code=4)
+        # feedback.pushed/retracted/withdrawn/failed com by=system também é atribuição forjada:
+        # o schema aceita system como histórico, mas este processo é o agente (#224).
+        if util.is_agent() and t in {"feedback.pushed", "feedback.retracted", "feedback.withdrawn",
+                                     "feedback.failed", "feedback.synced"} \
+                and ev["by"] in {"owner", "system"}:
+            raise util.BrainError(
+                f"{t}: o agente não grava ato de feedback no lugar do dono ou do sistema", code=4)
         if ev["by"] == "owner":
             ev.setdefault("prov", "declarado")
             ev.setdefault("source", "chat")

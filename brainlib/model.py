@@ -366,7 +366,9 @@ class ModelBuilder:
             "timeline": self._timeline(projects, deliveries, deliv_done, decisions, actions, artifacts),
             "focus": focus,
             "proposals": [{"id": p.id, "kind": p.kind, "summary": p.summary, "target": p.target, "into": p.into,
-                           "evidence": p.evidence, "date": _iso(p.date)}
+                           "evidence": p.evidence, "date": _iso(p.date),
+                           "issue_title": p.issue_title, "issue_body": p.issue_body,
+                           "text_sha": _fb.proposal_text_sha(p.issue_title, p.issue_body) if p.kind == "framework" else ""}
                           for p in st.proposals.values() if p.status == "aberta"],
             "outbox": [{"id": m.id, "to": m.to, "to_name": st.person_name(m.to) if not m.to.startswith("#")
                         else m.to, "text": m.text, "status": m.status, "ref": m.ref, "why": m.why,

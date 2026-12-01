@@ -100,6 +100,45 @@ function storeToken(tok){
   try { localStorage.removeItem(TOK_KEY); } catch (e) {}
   try { sessionStorage.setItem(TOK_KEY, JSON.stringify({tok: tok, exp: Date.now() + TOK_TTL_MS})); } catch (e) {}
 }
+function redeemLaunchTicket(){
+  // ?k= ou #k= é um convite de um uso. A página troca por /api/launch e tira da URL.
+  if (!SERVE) return null;
+  let ticket = null;
+  const kept = [];
+  const rawHash = location.hash || "";
+  const parts = rawHash.startsWith("#") ? rawHash.slice(1).split("&") : [];
+  for (const part of parts) {
+    if (ticket === null && part.startsWith("k=")) {
+      const val = part.slice(2);
+      if (val) {
+        try { ticket = decodeURIComponent(val); } catch (err) { ticket = val; }
+      }
+    } else if (part !== "") kept.push(part);
+  }
+  try {
+    const q = new URLSearchParams(location.search || "");
+    if (!ticket && q.get("k")) ticket = q.get("k");
+    q.delete("k");
+    const rest = q.toString();
+    const nextHash = kept.length ? "#" + kept.join("&") : "";
+    if (ticket) history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + nextHash);
+  } catch (err) {}
+  if (!ticket) return null;
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/launch", false);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.send(JSON.stringify({ticket: ticket}));
+    if (xhr.status === 200) {
+      const data = JSON.parse(xhr.responseText);
+      if (data && typeof data.token === "string" && data.token) {
+        storeToken(data.token);
+        return data.token;
+      }
+    }
+  } catch (err) {}
+  return null;
+}
 function consumeBootToken(){
   if (!SERVE || tokConsumed) return null;
   tokConsumed = true;
@@ -126,7 +165,7 @@ function consumeBootToken(){
 }
 let TOK = null;
 if (SERVE) {
-  TOK = consumeBootToken() || readStoredToken();
+  TOK = redeemLaunchTicket() || consumeBootToken() || readStoredToken();
 }
 // #t= só entra no boot (consumeBootToken). Se ainda aparecer t= no fragmento em hashchange, remove sem guardar nem recarregar.
 if (SERVE) window.addEventListener("hashchange", () => {
@@ -136,7 +175,7 @@ if (SERVE) window.addEventListener("hashchange", () => {
   let hasTok = false;
   const kept = [];
   for (const p of parts) {
-    if (p.startsWith("t=")) hasTok = true;
+    if (p.startsWith("t=") || p.startsWith("k=")) hasTok = true;
     else if (p !== "") kept.push(p);
   }
   if (!hasTok) return;
@@ -224,8 +263,13 @@ function commands(){
   MD.outbox.filter(m0 => m0.status === "rascunho").forEach(m0 => out.push({label: "Aprovar mensagem " + m0.id + " para " + m0.to_name,
     act: () => approveMsgForm(m0)}));
   MD.proposals.forEach(p => {
-    out.push({label: "Aceitar proposta " + p.id + " · " + p.summary.slice(0, 60) + "…",
-      cmd: 'brain proposal accept ' + p.id + ' --quote "ok"', mut: m => { m.proposals = m.proposals.filter(x => x.id !== p.id); }});
+    if (p.kind === "framework") {
+      out.push({label: "Aceitar proposta " + p.id + " · " + (p.issue_title || p.summary || "").slice(0, 60),
+        act: () => propQuote(p.id, true)});
+    } else {
+      out.push({label: "Aceitar proposta " + p.id + " · " + p.summary.slice(0, 60) + "…",
+        cmd: 'brain proposal accept ' + p.id + ' --quote "ok"', mut: m => { m.proposals = m.proposals.filter(x => x.id !== p.id); }});
+    }
     out.push({label: "Rejeitar proposta " + p.id,
       cmd: 'brain proposal reject ' + p.id + ' --quote "não"', mut: m => { m.proposals = m.proposals.filter(x => x.id !== p.id); }});
   });
@@ -504,7 +548,7 @@ function askAnswer(id, text){                          // botão de opção: a m
 }
 function propQuote(id, accept){
   const p = (window.BRAIN.M.proposals || []).find(x => x.id === id) || {id: id};
-  if (accept) openForm("proposal.accept", {id: id, summary: p.summary || "", kind: p.kind || "", target: p.target || "", into: p.into || ""});
+  if (accept) openForm("proposal.accept", {id: id, summary: p.summary || "", kind: p.kind || "", target: p.target || "", into: p.into || "", issue_title: p.issue_title || "", issue_body: p.issue_body || "", text_sha: p.text_sha || ""});
   else openForm("proposal.reject", {id: id, summary: p.summary || ""});
 }
 function wireAskPage(){
@@ -1634,7 +1678,7 @@ SETUP.integracoes = box => {
   const gh = SS.keys.GITHUB_TOKEN || {};
   const gk = SS.keys || {};
   const gset = k => gk[k] && gk[k].set;
-  box.innerHTML = sec("Sugestões e bugs do Brain", '<p>Com um token do GitHub, as sugestões que você manda pelo Brain viram issues públicas no repo do framework. <a href="https://github.com/settings/tokens/new?scopes=public_repo&description=Brain%20%E2%80%94%20sugest%C3%B5es%20e%20bugs" target="_blank" rel="noopener">Criar token →</a> (escopo <code>public_repo</code> já marcado, sem validade)</p>' +
+  box.innerHTML = sec("Sugestões e bugs do Brain", '<p>Com um token do GitHub, as sugestões que você manda pelo Brain viram issues públicas no repo do framework. Use um token <b>fine-grained</b> de um único repositório, com <b>Issues: Read and write</b> e validade de <b>90 dias</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Criar token fine-grained →</a> Um token clássico <code>public_repo</code> pode escrever código em todo repositório público em que a conta consegue dar push.</p>' +
       fld("Token do GitHub", '<input type="password" id="s-gh" autocomplete="off" placeholder="' + (gh.set ? "vazio mantém o atual" : "ghp_…") + '">') +
       '<div class="stactions"><span class="stmsg" id="s-m"></span><button class="btn primary" id="s-save">Salvar</button></div>', stStatus(gh.set).replace("feito", "configurado")) +
     sec("Google — foco na agenda e backup no Drive" + (gset("GOOGLE_REFRESH_TOKEN") ? ' <span class="chip h-em-dia">conectado</span>' : ""),
@@ -4251,8 +4295,8 @@ OBV.chaves = () => {
       "<h2>Sugestões e bugs do Brain " + (k.GITHUB_TOKEN.set ? '<span class="pill ok" style="margin-left:6px">configurado</span>' : "") + "</h2>" +
       '<p class="sub">Com um token do GitHub, as sugestões que você mandar pelo Brain viram issues públicas no repositório do projeto.</p>' +
       '<ol class="howto" style="margin:4px 0 12px;padding-left:20px;color:var(--muted)">' +
-        '<li>Abra <a href="https://github.com/settings/tokens/new?scopes=public_repo&description=Brain%20%E2%80%94%20sugest%C3%B5es%20e%20bugs" target="_blank" rel="noopener">a página de criação do GitHub</a> — o escopo <b>public_repo</b> já vem marcado (é o único necessário: este token só abre e lê issues em repositórios públicos).</li>' +
-        "<li>Em <b>Expiration</b>, escolha <b>No expiration</b> — sem validade, pra não parar de funcionar num mês (o risco é mínimo: issues em repos públicos, nada mais).</li>" +
+        '<li>Crie um token <b>fine-grained</b> só para o repositório do framework, com permissão <b>Issues: Read and write</b> e validade de <b>90 dias</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Abrir a página de token fine-grained</a>.</li>' +
+        "<li>Um token clássico com escopo <b>public_repo</b> pode escrever código em todo repositório público em que a conta consegue dar push. O Brain só publica issues neste repositório; se usar o clássico, escolha uma validade de 90 dias.</li>" +
         "<li>Role até o fim e clique em <b>Generate token</b>; depois cole o valor abaixo.</li>" +
       "</ol>" +
       '<label class="f" style="margin:0"><span>Token do GitHub (GITHUB_TOKEN)</span><input type="password" id="gh" placeholder="' + (k.GITHUB_TOKEN.set ? "deixe vazio para manter o atual" : "ghp_… (clássico, escopo public_repo)") + '" autocomplete="off"></label>' +

@@ -83,6 +83,31 @@ class GuardRulesTest(unittest.TestCase):
     def test_demo_marca_dado_ficticio(self):
         self.assertEqual(self.kinds("joana-demo pediu; contato-demo@example.org"), set())
 
+    def test_sufixo_demo_nao_esconde_email_cpf_nem_ip(self):
+        self.assertIn("e-mail", self.kinds("maria.souza@gmail.com-demo"))
+        self.assertIn("CPF/CNPJ", self.kinds("123.456.789-09-demo"))
+        self.assertIn("endereço IP", self.kinds("10.1.2.3-demo"))
+        self.assertEqual(self.kinds("marina-demo e heitor-demo escrevem para contato@example.com"), set())
+
+    def test_link_com_userinfo_e_externo_e_os_hosts_permitidos_passam(self):
+        self.assertIn("link externo", self.kinds("https://github.com:443@evil.example/x"))
+        self.assertNotIn("link externo", self.kinds("https://github.com/x"))
+        self.assertNotIn("link externo", self.kinds("https://example.com/x"))
+        self.assertNotIn("link externo", self.kinds("http://localhost:8787/"))
+
+    def test_separador_dentro_de_codigo_nao_pula_o_resto(self):
+        mail = "fale com joana@padaria-real.com.br"
+        for sep in ("\u2028", "\x0c", "\x0b", "\u0085", "\r"):
+            body = "antes\n```\ncodigo" + sep + "ainda\n```\n" + mail
+            with self.subTest(sep=sep):
+                kinds = self.kinds(body)
+                self.assertIn("e-mail", kinds)
+                lines = body.splitlines()
+                n = next(i for i, ln in enumerate(lines, start=1) if "joana@" in ln)
+                self.assertIn(("e-mail", n), publicguard.scan(self.inst, body))
+        inline = "`a\u2028b` " + mail
+        self.assertIn("e-mail", self.kinds(inline))
+
     def test_mensagem_diz_o_que_e_onde_sem_ecoar_o_valor(self):
         with self.assertRaises(util.BrainError) as cm:
             publicguard.guard(self.inst, "Erro", "linha 1 ok\nfale com joana@padaria-real.com.br\n")
