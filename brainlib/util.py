@@ -444,6 +444,8 @@ def in_wsl() -> bool:
     brigaria pelo :1234 da rede espelhada."""
     if sys.platform != "linux":
         return False
+    if os.environ.get("WSL_DISTRO_NAME"):
+        return True
     try:
         return "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower()
     except OSError:
@@ -505,6 +507,37 @@ class _MacOpen(webbrowser.BackgroundBrowser):
 _MAC_REGISTERED = False
 
 
+
+def wsl_open_hint() -> str:
+    """Dica quando nem o wslview nem o xdg-open existem dentro do WSL."""
+    return "Para abrir no navegador do Windows, instale o pacote wslu (ele traz o comando wslview)."
+
+
+def _open_via_wsl(target: str) -> bool:
+    """Abre uma URL ou um arquivo no Windows a partir do WSL2.
+
+    Prefere `wslview` (pacote wslu). Sem ele, tenta `xdg-open`. Devolve False
+    se nenhum dos dois existir ou se o processo não puder ser criado — quem chama
+    mostra `wsl_open_hint`.
+    """
+    import shutil
+    import subprocess
+    tool = shutil.which("wslview") or shutil.which("xdg-open")
+    if not tool:
+        return False
+    try:
+        subprocess.Popen(
+            [tool, target],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True
+    except OSError:
+        return False
+
+
 def open_url(url: str) -> bool:
     """Abre `url` no navegador padrão. No macOS usa `/usr/bin/open`, que traz o navegador para a frente
     (o caminho padrão do `webbrowser`, via osascript, abre a aba mas não ativa o app — vindo do ícone
@@ -512,6 +545,11 @@ def open_url(url: str) -> bool:
     (`focus_open_tab`). Segue sendo `webbrowser.open`: um só ponto de abertura, que os testes conseguem interceptar
     — e, interceptado, nunca mexe nas abas do dono."""
     global _MAC_REGISTERED
+    if in_wsl():
+        if _open_via_wsl(url):
+            return True
+        sys.stderr.write(wsl_open_hint() + "\n")
+        return False
     if sys.platform == "darwin" and os.access("/usr/bin/open", os.X_OK) and not _MAC_REGISTERED:
         webbrowser.register("macos-open", None, _MacOpen("/usr/bin/open"), preferred=True)
         _MAC_REGISTERED = True

@@ -115,9 +115,17 @@ def _spawn(argv: list[str], popen=None) -> subprocess.Popen:
 
 def open_file(inst, rel: str) -> str:
     """Abre `rel` (relativo ao vault) sem bloquear; devolve o aplicativo usado ('padrão do sistema' se não houver mapa)."""
+    import shutil
     path = resolve(inst, rel)
     app = app_for(inst.cfg, path)
     try:
+        if util.in_wsl():
+            if app and shutil.which(app):
+                _spawn([app, str(path)])
+                return app
+            if util._open_via_wsl(str(path)):
+                return "wslview" if shutil.which("wslview") else "xdg-open"
+            raise util.BrainError(f"não consegui abrir {path.name}. {util.wsl_open_hint()}", code=4)
         if sys.platform.startswith("win"):
             _shellexecute(path, app)
         else:

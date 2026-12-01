@@ -34,6 +34,87 @@ say() { printf '→ %s\n' "$1"; }
 ok() { command -v "$1" >/dev/null 2>&1; }
 works() { "$1" --version >/dev/null 2>&1; }  # pega o stub git da Apple sem CLT
 
+_now() { date '+%Y-%m-%dT%H:%M:%S' 2>/dev/null || printf '%s\n' "sem-relogio"; }
+
+init_install_log() {
+    LOG_DIR=""
+    LOG_FILE=""
+    STATUS_FILE=""
+    if [ "$OS" = "Darwin" ]; then
+        LOG_DIR="${HOME}/Library/Logs/Brain"
+    else
+        LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/brain"
+    fi
+    if ! mkdir -p "$LOG_DIR" 2>/dev/null; then
+        LOG_DIR=""
+        return 0
+    fi
+    LOG_FILE="$LOG_DIR/install.log"
+    STATUS_FILE="$LOG_DIR/last-install.txt"
+}
+
+_log() {
+    [ -n "${LOG_FILE:-}" ] || return 0
+    printf '%s %s\n' "$(_now)" "$*" >> "$LOG_FILE"
+}
+
+begin_step() {
+    STEP_NAME="$1"
+    STEP_CMD="$2"
+    STEP_START=$(date +%s 2>/dev/null || printf '%s' "0")
+    _log "INÍCIO passo=$STEP_NAME comando=$STEP_CMD"
+}
+
+end_step() {
+    _es_code="${1:-0}"
+    _es_now=$(date +%s 2>/dev/null || printf '%s' "0")
+    STEP_SECS=$(( _es_now - ${STEP_START:-$_es_now} ))
+    _log "FIM passo=$STEP_NAME código=$_es_code duração=${STEP_SECS}s"
+}
+
+write_status() {
+    [ -n "${STATUS_FILE:-}" ] || return 0
+    {
+        printf 'result=%s\n' "$1"
+        printf 'step=%s\n' "$2"
+        printf 'when=%s\n' "$(_now)"
+        printf 'log=%s\n' "${LOG_FILE:-}"
+        printf 'message=%s\n' "$3"
+    } > "$STATUS_FILE"
+}
+
+fail_step() {
+    _fs_name="$1"
+    _fs_msg="$2"
+    _fs_code="${3:-1}"
+    end_step "$_fs_code"
+    write_status "failed" "$_fs_name" "$_fs_msg"
+    _fs_shown="${LOG_FILE:-desconhecido}"
+    if [ -n "${HOME:-}" ] && [ -n "${LOG_FILE:-}" ]; then
+        _fs_shown=$(printf '%s\n' "$LOG_FILE" | sed "s#${HOME}#~#g") || _fs_shown="$LOG_FILE"
+    fi
+    printf 'A instalação parou no passo «%s». Mensagem: %s. O registro completo está em %s. Para tentar de novo: sh install.sh\n' \
+        "$_fs_name" "$_fs_msg" "$_fs_shown"
+    exit "$_fs_code"
+}
+
+wsl_hints() {
+    _wsl_rel=$(uname -r 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)
+    _wsl=0
+    case "$_wsl_rel" in
+        *microsoft*) _wsl=1 ;;
+    esac
+    if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+        _wsl=1
+    fi
+    if [ "$_wsl" -eq 1 ]; then
+        say "WSL detectado. O guia está em guides/wsl2.md."
+        say "No Ubuntu mínimo, instale o pacote python3-venv se a configuração da TUI pedir um ambiente virtual."
+        say "A rotina diária usa o cron; no WSL o cron precisa de systemd ([boot] systemd=true em /etc/wsl.conf)."
+        say "Evite o vault em /mnt/c — use o disco do Linux."
+    fi
+}
+
 file_sha256() {
     _fs_out=""
     if ok sha256sum; then
@@ -196,6 +277,9 @@ ensure_git() {
     fi
 }
 
+init_install_log
+wsl_hints
+
 ensure_git
 
 if [ ! -f "./brain" ] || [ ! -d "./brainlib" ]; then
@@ -211,10 +295,12 @@ if [ ! -f "./brain" ] || [ ! -d "./brainlib" ]; then
         fi
     else
         echo "→ clonando em $DEST"
+        begin_step "clone" "git clone"
         if ! git clone --quiet "$REPO_URL" "$DEST"; then
             echo "⚠ não consegui clonar o repositório em $DEST — verifique a conexão ou o caminho e rode de novo:  sh install.sh"
-            exit 1
+            fail_step "clone" "não consegui clonar o repositório" 1
         fi
+        end_step 0
     fi
     cd "$DEST"
 fi
@@ -252,16 +338,26 @@ fi
 if works python3 && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
     :
 elif ok mise; then
+    begin_step "Python (mise install)" "mise install"
     say "Python (mise install — a versão vem do mise.toml)…"
-    if ! mise install; then
+    _py_err=$(mktemp)
+    if ! mise install >"$_py_err" 2>&1; then
+        _py_tail=$(sed -n '$p' "$_py_err" 2>/dev/null || true)
+        if [ -n "${LOG_FILE:-}" ]; then
+            cat "$_py_err" >> "$LOG_FILE" 2>/dev/null || true
+        fi
+        rm -f "$_py_err"
         echo "⚠ não consegui instalar o Python 3.11+ com o mise."
         python_help
-        exit 1
+        fail_step "Python (mise install)" "${_py_tail:-não consegui instalar o Python com o mise}" 1
     fi
+    rm -f "$_py_err"
+    end_step 0
 else
+    begin_step "Python" "python3"
     echo "⚠ Python 3.11+ não encontrado."
     python_help
-    exit 1
+    fail_step "Python" "Python 3.11 ou mais novo não encontrado" 1
 fi
 
 # --- contêiner (ruling D3): OrbStack no macOS, Docker Engine no Linux/WSL2 ---
@@ -297,13 +393,24 @@ tmpscript=""
 
 # Do clone ao app: semeia a instância (nunca sobrescreve), cria o app Brain e abre a configuração guiada
 # no navegador. O wizard de terminal continua existindo para quem prefere (ou para IAs): ./brain setup
+begin_step "init" "inicializar a instância"
 if ! ./brain init >/dev/null; then
     echo "✗ ./brain init falhou (veja o erro acima)."
     ok mise && echo "  com mise:  mise trust \"$PWD\" && mise install  — depois:  sh install.sh"
-    exit 1
+    fail_step "init" "a inicialização falhou" 1
 fi
+end_step 0
 case "$OS" in
     Darwin|Linux) ./brain app install || echo "⚠ não consegui criar o app — abra com: ./brain open" ;;
 esac
+begin_step "app" "./brain open --setup"
+if [ "${BRAIN_INSTALL_NO_OPEN:-}" = "1" ]; then
+    end_step 0
+    write_status "ok" "app" "concluída sem abrir o navegador"
+    echo "→ instalação concluída sem abrir o navegador."
+    exit 0
+fi
 echo "→ abrindo a configuração do Brain no navegador…"
+end_step 0
+write_status "ok" "app" "abrindo a configuração"
 exec ./brain open --setup

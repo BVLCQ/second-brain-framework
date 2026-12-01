@@ -15,9 +15,10 @@ portão de dados. É o mesmo fluxo dos outros projetos do mantenedor.
    (`ci.yml`). Os dois precisam ficar verdes: a proteção da `main` exige o status `data-gate (status)`
    e os quatro `tests`. Mudança no portão só vale para os PR abertos depois do merge: o evento dele
    só lê o workflow da `main`.
-4. **"ok" do dono.** O PR fica aberto até o "ok" literal do dono; o "ok" é o merge. Nada entra na
-   `main` sem PR com o CI verde (proteção de branch) e sem o "ok". Merge só com o run do portão já
-   terminado — status `data-gate (status)` verde, não pendente.
+4. **Merge.** O PR entra quando o CI está verde e o Bugbot aprova a ponta atual. O CI verde é
+   sempre obrigatório: status `data-gate (status)` e os quatro `tests`, com o run do portão já
+   terminado — status verde, não pendente. O dono não precisa dizer "ok". Ele pode pedir mudança
+   ou reverter. O passo a passo para o agente está em "Quando fazer o merge", abaixo.
 
 ## Proteção da `main`
 
@@ -25,10 +26,11 @@ Um ruleset do repositório: a `main` só muda por PR, com o status `data-gate (s
 `tests` verdes; push forçado e apagar a `main` são recusados — sem exceção, nem para quem administra
 o repositório. Push direto na `main` volta recusado pelo GitHub.
 
-O PR não exige aprovação: quem mantém é um só, e o GitHub não deixa ninguém aprovar o próprio PR — o
-"ok" do dono é o merge. Pelo mesmo motivo não há `CODEOWNERS`: revisão obrigatória de dono de código
-travaria todo PR que mexe no portão. E o portão não depende dela: roda com o workflow e os scripts
-da `main` (abaixo), e um PR não consegue enfraquecê-lo para si mesmo.
+O ruleset da `main` não exige aprovação humana: quem mantém é um só, e o GitHub não deixa ninguém
+aprovar o próprio PR. O merge segue a regra acima (CI verde e Bugbot na ponta atual, ou CI verde com
+a nota de que o Bugbot não revisou). Pelo mesmo motivo não há `CODEOWNERS`: revisão obrigatória de
+dono de código travaria todo PR que mexe no portão. E o portão não depende dela: roda com o workflow
+e os scripts da `main` (abaixo), e um PR não consegue enfraquecê-lo para si mesmo.
 
 ## O que nunca entra no repositório
 
@@ -106,17 +108,20 @@ com termo da lista mascarado).
 
 ## Onde o CI roda
 
-Nos runners hospedados do GitHub (`ubuntu-24.04`), numa máquina nova para cada job. O repositório é
+Nos runners hospedados do GitHub (`ubuntu-24.04` para a suíte em contêiner e `macos-latest` para a
+mesma suíte sem contêiner), numa máquina nova para cada job. O repositório é
 público, e nele os runners padrão do GitHub são gratuitos.
 
 **Nunca em runner próprio.** O workflow do `pull_request` é o do PR: quem abre o PR escolhe onde o
 job roda e o que ele executa. Num repositório público, um job desse evento em runner próprio entrega
 essa máquina a qualquer fork — por isso o workflow não tem nenhum, e `tests/test_ci_hardening.py`
-barra um `runs-on` que não seja `ubuntu-24.04`.
+barra um `runs-on` que não seja `ubuntu-24.04` ou `macos-latest` — os dois hospedados pelo GitHub.
+Runner próprio continua proibido.
 
-O workflow não usa actions em JavaScript: o checkout é git puro, o Python vem da imagem oficial
-`python:` e o `node` entra por um tarball com versão e checksum fixados. O `pip` só instala o que o
-`requirements` trava por hash.
+O workflow não usa actions em JavaScript: o checkout é git puro. No job Linux o Python vem da imagem
+oficial `python:` e o `node` entra por um tarball com versão e checksum fixados; no job macOS não há
+contêiner, e o `node` entra por um tarball de macOS, também com checksum fixado. O `pip` só instala o
+que o `requirements` trava por hash.
 
 O repositório aceita só actions e workflows dele mesmo (`local_only`): nenhum `uses:` de fora roda,
 nem num PR que tente acrescentar um. O token do job nasce só de leitura — cada job pede o que
@@ -148,3 +153,28 @@ Os anexos ficam num release rascunho (`evidence/pr-<n>`): não aparecem na pági
 links só abrem para quem tem acesso de escrita ao repositório. O script imprime o trecho de Markdown
 para o corpo do PR. Print e vídeo abrem como download, não tocam dentro da página — para isso,
 anexe pelo navegador (arrastar para o campo de comentário).
+
+## Quando fazer o merge
+
+Espere o Bugbot na ponta atual, o SHA do PR. O CI verde continua obrigatório: status `data-gate (status)`
+e os quatro `tests`.
+
+- O Bugbot aprovou essa ponta: faça o merge.
+- O check do Bugbot foi pulado por falta de crédito, ou não há revisão depois de 30 minutos com o CI
+  verde: faça o merge e registre no corpo do PR que entrou sem a revisão do Bugbot. Check pulado não
+  é revisão. Acompanhamento interrompido também não.
+- Achado do Bugbot: corrija o que procede, responda o resto e espere de novo a ponta nova.
+
+O dono não precisa dizer "ok". A proteção da `main` continua: só por PR, CI obrigatório, sem push
+forçado. Nunca `--force`, nunca `--no-verify`. Este texto é a regra. O ruleset do GitHub já não exige
+aprovação humana; esta seção não muda o ruleset, descreve quando o agente faz o merge.
+
+## Dependências que o Brain instala
+
+Toda dependência que o Brain instala sozinho (programa de contêineres, memória, LM Studio, decisor
+local) segue cinco etapas, nesta ordem: detectar, instalar, subir, conferir, reparar. A pessoa vê o
+estado de cada etapa em português simples, sem comando de terminal. Falha conhecida vira uma causa
+(`port_busy`, `runtime_stopped`, `disk_full`, `download_interrupted`, `provider_key_rejected`,
+`lmstudio_model_missing`) e uma ação de reparo. `brain doctor --fix --apply` refaz só a etapa que
+falhou; o resultado traz o código da causa para a tela de Saúde ligar depois. A conferência grava um
+documento de teste, busca e apaga; no modo full inclui a saúde do LLM. Cada causa conhecida tem teste.

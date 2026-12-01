@@ -445,7 +445,7 @@ das chamadas do LLM SUBINDO a qualidade** (haiku-5.5: US$ 35→21 por 1k casos, 
 - **Custo**: US$ 0,02 por 1M de tokens de ENTRADA, por uso, sem assinatura — medido em
   ~US$ 0,64 por 1k casos (≈ 25 julgamentos por caso). A chave `hsk_` sai de
   `inference.hindsight.vectorize.io` e cola no wizard (ou `brain memory providers set
-  decision --provider hindsight --key …`). Dono cobre a sua e as da equipe; quem não quer
+  decision --provider hindsight --key …`). Quem administra a conta cobre o uso; quem não quer
   cola nada e fica no padrão.
 - **Egress**: no provedor `hindsight`, trechos pequenos de memória vão à nuvem de inferência do
   Hindsight para julgamento (`cloud_decision = true`) — mesmo gate narrado dos outros provedores
@@ -526,9 +526,17 @@ brain memory eval --route off --save vault/eval/runs/baseline.json      # só o 
 Métricas por tipo (recall@k, MRR, citação, itens injetados, abstenção nas `nada`, tokens
 aproximados) — determinísticas, sem LLM no julgamento. R4: direcional até ~25 por tipo.
 
+## Memória de equipe
+
+Não há banco de time dentro do Brain. A memória de equipe pertence a um sistema
+de time separado: o Brain lê dele e contribui no formato que esse sistema definir.
+Nada pessoal sobe. Um fato de trabalho é separado de um fato sobre a pessoa.
+O plano antigo está aposentado em `guides/plans/archive/team-memory.md`.
+
 ## O que NÃO vai
 
 - inbox (ainda não processada) · `config/.env`
+- um banco de equipe dentro desta instância
 - `connectors/` e `github/` do RAW (espelho estruturado já no ledger; diff de código é ruído)
 - arquivos maiores que `max_file_mb` (aparecem no doctor como "grandes")
 - No `full`: RAW sem artefato (hold até o `/dump`; `memory status` mostra quantos esperam)

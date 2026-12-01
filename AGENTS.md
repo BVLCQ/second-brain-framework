@@ -99,10 +99,16 @@ somente-leitura para o mundo.
      diff.
    - **Gate.** A mudança vai por branch e pull request: `git add` dos
      arquivos específicos, `commit`, push do branch e PR não esperam
-     aprovação. O **"ok" do dono é o merge** — sem ele o PR fica aberto. O
-     hook `pre-push` roda a varredura em todo push, e o CI repete a varredura
-     no PR (portão de dados, com uma lista privada de termos que nunca vai ao
-     repo) além de rodar a suíte; os dois precisam ficar verdes. Nunca
+     aprovação. O merge entra quando o CI está verde — status `data-gate (status)`
+     e os quatro `tests` — e o Bugbot aprova a ponta atual do PR. O agente espera
+     essa revisão, pesa cada achado, corrige o que procede e responde o resto.
+     Check pulado ou acompanhamento interrompido não contam como revisão. Se o
+     Bugbot estiver sem crédito, ou sem revisão depois de 30 minutos com o CI
+     verde, o CI verde basta e o corpo do PR registra que entrou sem a revisão
+     do Bugbot. O dono não precisa dizer "ok" para o merge; pode pedir mudança
+     ou reverter. O hook `pre-push` roda a varredura em todo push, e o CI repete
+     a varredura no PR (portão de dados, com uma lista privada de termos que nunca
+     vai ao repo) além de rodar a suíte; os dois precisam ficar verdes. Nunca
      `--force`, nunca `--no-verify`, nunca
      `vault/` ou `config/.env`. O noturno nunca sobe. Fluxo completo:
      `guides/development.md`.

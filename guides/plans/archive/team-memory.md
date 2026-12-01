@@ -1,15 +1,21 @@
-# Plano — Memória de equipe (porta 8), v2: automática por padrão, privada por construção
+# Plano — Memória de equipe (referência aposentada)
 
-> **Estado: PROPOSTA ATIVA (não implementada — porta 8 não existe no CLI nem na
-> constituição).** Duas ressalvas ao executar: a decisão 11 de `memory-setups.md`
-> (servidor também serve os harnesses) foi **revogada** em 2026-11-18 (v2.25.0); e a
-> mecânica de "resposta literal" nos gates foi superada pela v2.24.0 (confirmar o
-> formulário no painel/TUI já é a aprovação — a resposta digitada ficou só na CLI e
-> no consentimento de nuvem do modo full).
+> **Estado: APOSENTADO** em 2026-12-01. A memória de equipe pertence a um sistema
+> de time separado. O Brain lê desse sistema e contribui no formato que ele
+> definir. Não há porta 8 no CLI nem na constituição, e este arquivo não é
+> trabalho a executar.
 
-Executor: agente de código da instância. Regime dos outros planos: testes verdes
-(`python3 -m pytest tests/`), **um commit local por passo**, nada do dono no repo,
-`./brain upstream scan` antes de propor o push.
+**Não implemente isto.** Nenhum guia, plano ativo ou skill descreve uma porta 8
+como trabalho a fazer. O texto abaixo fica só como referência de privacidade:
+
+- nada pessoal sobe;
+- um fato de trabalho é separado de um fato sobre a pessoa.
+
+A decisão 11 de `memory-setups.md` (o servidor também servir os harnesses) foi
+revogada em 2026-11-18. A mecânica de "resposta literal" nos gates foi superada
+pela confirmação do formulário no painel e na TUI.
+
+Este documento não é um plano ativo. Não há executor.
 
 Depende de: `guides/plans/memory-setups.md` (banco único `brain`, setups `embed`/`full`,
 decisões 1–11 — não re-litigar) e do padrão das portas estreitas da `AGENTS.md`.
@@ -63,7 +69,7 @@ pista, não verdade.
 
 ## 2. Princípios
 
-1. **Liga uma vez, roda sozinho.** Ligar a porta 8 é a aprovação das classes de
+1. **Liga uma vez, roda sozinho.** No desenho antigo, ligar a porta (que não existe) seria a aprovação das classes de
    baixo risco. É o precedente da porta 6: o dono aprova a porta uma vez e o
    agente age sozinho daí em diante, e relata. **Silêncio não vira aprovação**: a
    aprovação é a regra permanente, dada ao ligar.
@@ -332,6 +338,8 @@ a API do gateway não tem consulta agregada por contribuidor.
 
 ## 8. Porta 8 — CLI e ledger
 
+Histórico. Não existe essa porta e ela não deve ser construída.
+
 ```
 brain team enable                       # mostra o que a porta faz; grava a regra com "ok" (aprovação única)
 brain team link PROJ-3 --to TPROJ-2     # vínculo (uma vez por projeto/área)
@@ -360,6 +368,8 @@ outras portas.
 ---
 
 ## 9. Fases
+
+Histórico do desenho antigo. Nenhuma fase abaixo é trabalho a fazer.
 
 As Fases 1–3 rodam **sem rede**: o dono já vê o que subiria (`brain team status
 --dry-run`) antes de existir servidor.

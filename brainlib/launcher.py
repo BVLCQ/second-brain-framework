@@ -115,6 +115,9 @@ def launcher_script(root: Path, framework: Path, logs: Path, python: str, *, pla
 
 # ── instalação ───────────────────────────────────────────────────────────────
 def _platform() -> str:
+    if sys.platform == "win32":
+        from . import platform_entry
+        raise util.BrainError(platform_entry.MESSAGE.strip(), code=platform_entry.EXIT_CODE)
     if sys.platform not in SUPPORTED:
         raise util.BrainError("o ícone do painel existe só para macOS e Linux — nos demais, use `brain open`")
     return sys.platform

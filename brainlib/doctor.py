@@ -101,14 +101,15 @@ def _lms_machine_check(cfg: dict, out: list) -> None:
     if _memory.mode(mem) not in ("embed", "full") or mem.get("cloud_embeddings") \
             or mem.get("embeddings_provider") != "local":
         return
-    state = setup.lmstudio_state()
+    state = setup.lmstudio_state(cfg=cfg)
+    addr = setup.lmstudio_address(cfg)
     if state == "up":
-        out.append(_c("ok", "máquina", "LM Studio respondendo em :1234 (embeddings locais)"))
+        out.append(_c("ok", "máquina", f"LM Studio respondendo em {addr} (embeddings locais)"))
     elif state == "installed":
-        out.append(_c("warn", "máquina", "LM Studio instalado com o servidor desligado — "
+        out.append(_c("warn", "máquina", f"LM Studio instalado com o servidor desligado em {addr} — "
                                    "`brain setup --only memoria` sobe e configura o modelo"))
     else:
-        out.append(_c("warn", "máquina", "LM Studio ausente — `brain setup --only memoria` baixa e "
+        out.append(_c("warn", "máquina", f"LM Studio ausente ({addr}) — `brain setup --only memoria` baixa e "
                                          "configura (instalador oficial, embeddings locais)"))
 
 
@@ -126,14 +127,16 @@ def _lms_embeddings_item(label: str, mem_mode: str) -> dict:
               "`brain setup --only memoria` resolve")
 
 
-def _lms_reachable(http_get=None) -> bool:
+def _lms_reachable(http_get=None, cfg=None) -> bool:
+    from . import setup
+    url = setup.lmstudio_probe_url(cfg if isinstance(cfg, dict) else None)
     try:
         if http_get is not None:
-            r = http_get(LMSTUDIO_MODELS_URL)
+            r = http_get(url)
             if r is False or r is None:
                 return False
             return int(getattr(r, "status", getattr(r, "code", 200))) < 400
-        with urllib.request.urlopen(LMSTUDIO_MODELS_URL, timeout=1) as r:
+        with urllib.request.urlopen(url, timeout=1) as r:
             return int(getattr(r, "status", 200)) < 400
     except Exception:  # noqa: BLE001
         return False
@@ -202,10 +205,71 @@ def _hindsight_transient(cfg: dict | None = None, which=shutil.which, run=subpro
         return None
     mem_cfg = (cfg.get("memory") if isinstance(cfg, dict) and isinstance(cfg.get("memory"), dict) else cfg) or {}
     local_emb = mem_cfg.get("embeddings_provider", "local") == "local" and not mem_cfg.get("cloud_embeddings", False)
-    if (local_emb or http_get is not None) and not _lms_reachable(http_get):
+    if (local_emb or http_get is not None) and not _lms_reachable(http_get, cfg):
         return ("Hindsight reiniciando no boot (aguardando embeddings no LM Studio) — "
                 "estado transitório; rode ./brain doctor em ~2 min")
     return "Hindsight inicializando no boot — estado transitório; rode ./brain doctor em ~1 min"
+
+
+
+def wsl_lines(inst, cfg: dict | None = None, *, which=shutil.which, systemd: bool | None = None,
+              lm_up: bool | None = None) -> list[dict]:
+    """Linhas de WSL. Sempre ok ou warn — nunca error, para não travar o modal da TUI."""
+    from . import setup
+    cfg = cfg or {}
+    out = []
+    if systemd is None:
+        systemd = Path("/run/systemd/system").is_dir()
+    if systemd:
+        out.append(_c("ok", "agendador", "cron com systemd — a rotina diária pode disparar"))
+    else:
+        out.append(_c("warn", "agendador",
+                      "o WSL está sem systemd — ative [boot] systemd=true em /etc/wsl.conf e reinicie o WSL. "
+                      "Guia: guides/wsl2.md"))
+    if which("wslview"):
+        out.append(_c("ok", "wslview", "presente — links abrem no navegador do Windows"))
+    else:
+        out.append(_c("warn", "wslview",
+                      "ausente — instale o pacote wslu para abrir o painel no Windows. Guia: guides/wsl2.md"))
+    places = [str(getattr(inst, "root", "") or ""), str(getattr(inst, "vault", "") or "")]
+    if any(place.startswith("/mnt/") for place in places):
+        out.append(_c("warn", "vault",
+                      "a pasta está em /mnt/ (disco do Windows) — mova para o disco do Linux. Guia: guides/wsl2.md"))
+    else:
+        out.append(_c("ok", "vault", "fora de /mnt/"))
+    addr = setup.lmstudio_address(cfg)
+    if lm_up is None:
+        lm_up = setup.lmstudio_up(cfg)
+    if lm_up:
+        out.append(_c("ok", "LM Studio", f"respondendo em {addr}"))
+    else:
+        out.append(_c("warn", "LM Studio",
+                      f"não responde em {addr} — ligue o servidor no Windows ou grave o endereço dos embeddings. "
+                      "Guia: guides/wsl2.md"))
+    return out
+
+
+def install_line(home: Path | None = None) -> dict | None:
+    """Última instalação, se houver registro. ok ou warn — nunca error."""
+    from . import install_log
+    directory = install_log.log_dir(home)
+    status = install_log.read_last(directory)
+    if not status:
+        return None
+    level = "ok" if status.get("result") == "ok" else "warn"
+    return _c(level, "instalação", install_log.detail(status))
+
+
+
+def host_scheduler_line(which=shutil.which) -> dict:
+    """Agendador fora do WSL. Sempre ok ou warn — nunca trava o modal da TUI."""
+    if sys.platform == "darwin":
+        if which("launchctl"):
+            return _c("ok", "agendador", "launchd disponível")
+        return _c("warn", "agendador", "launchd não encontrado — o noturno do macOS precisa dele")
+    if which("crontab"):
+        return _c("ok", "agendador", "cron disponível")
+    return _c("warn", "agendador", "crontab ausente — o noturno no Linux usa o cron")
 
 
 def checks(brain, online: bool = False, probe_agent: bool = False, docker_probe=None,
@@ -215,6 +279,19 @@ def checks(brain, online: bool = False, probe_agent: bool = False, docker_probe=
     if not (inst.config_dir / "brain.toml").exists():
         out.append(_c("warn", "config", "config/brain.toml ausente — rode `./brain setup`"))
     out.extend(_machine_checks(cfg))
+    if util.in_wsl():
+        out.extend(wsl_lines(inst, cfg))
+    else:
+        out.append(host_scheduler_line())
+    inst_line = install_line()
+    if inst_line:
+        out.append(inst_line)
+    from . import memory_heal
+    pending = memory_heal.load_state(inst)
+    if pending:
+        item = _c("warn", "memória", f"{pending.get('cause', '')} {pending.get('action', '')}".strip())
+        item["code"] = pending.get("code") or ""
+        out.append(item)
     out.append(open_check(cfg))
     for zone in ("PROFILE", "PLANNING", "RAW/inbox", "PROCESSED", "FRESH"):
         if not (inst.vault / zone).exists():
@@ -1164,20 +1241,38 @@ def cli(args, brain) -> None:
 
     if not apply:
         plan = plan_fix(brain)
+        from . import memory_heal
+        pending = memory_heal.load_state(brain.inst)
         if args.json:
+            if pending:
+                plan = {**plan, "memory_repair": {"code": pending.get("code"), "stage": pending.get("stage"),
+                                                   "message": memory_heal.text(pending.get("code") or "")}}
             print(json.dumps(plan, ensure_ascii=False, indent=2))
         else:
             print(format_fix_diff(plan))
+            if pending:
+                print(f"! memória [{pending.get('code')}] etapa {pending.get('stage')}: "
+                      f"{memory_heal.text(pending.get('code') or '')} — --apply refaz só essa etapa")
         return
 
     res = apply_fix(brain)
+    from . import memory_heal
+    healed = memory_heal.repair(brain)
+    if healed.get("attempted"):
+        res = {**res, "memory_repair": {"ok": healed.get("ok"), "code": healed.get("code") or "",
+                                         "stage": healed.get("stage") or "",
+                                         "message": healed.get("message") or ""}}
     post = checks(brain, online=False, probe_agent=False)
     remaining_errors = sum(1 for c in post if c["level"] == "error")
     if args.json:
         out = {**res, "remaining_errors": remaining_errors}
         print(json.dumps(out, ensure_ascii=False, indent=2))
     else:
-        if not res["actions"] and not res["suggestions"]:
+        mem = res.get("memory_repair")
+        if mem:
+            mark = "✓" if mem.get("ok") else "✗"
+            print(f"{mark} memória [{mem.get('code') or 'ok'}] {mem.get('message')}")
+        if not res["actions"] and not res["suggestions"] and not mem:
             print("✓ nada a corrigir")
         else:
             for a in res["actions"]:
@@ -1188,7 +1283,8 @@ def cli(args, brain) -> None:
                     print(f"✗ [{a['kind']}] {a['command']} -> {targets}: {a.get('error', 'falhou')}")
             for s in res["suggestions"]:
                 print(f"! [{s['title']}] {s['command']} ({s['reason']})")
-    if any(a["status"] == "failed" for a in res["actions"]) or remaining_errors > 0:
+    mem_failed = bool(res.get("memory_repair")) and not res["memory_repair"].get("ok")
+    if any(a["status"] == "failed" for a in res["actions"]) or remaining_errors > 0 or mem_failed:
         raise SystemExit(1)
 
 

@@ -26,6 +26,8 @@ from brainlib import upstream  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 GITHUB_RUNNER = "ubuntu-24.04"
+MACOS_RUNNER = "macos-latest"
+HOSTED_RUNNERS = {GITHUB_RUNNER, MACOS_RUNNER}
 PRIVATE_LIST = "${{ secrets.PUBLIC_DENYLIST_B64 }}"
 # o cabeçalho de autenticação do checkout, montado por partes: escrito inteiro, o próprio arquivo de
 # teste viraria achado da varredura
@@ -108,10 +110,11 @@ class BothWorkflowsTest(unittest.TestCase):
     def test_each_trust_boundary_has_its_own_workflow_file(self):
         # a suíte executa o código do PR (workflow do PR); o portão lê o PR sem executar nada (workflow da
         # main). Se dividissem o arquivo, um `if:` do próprio PR decidiria se o portão roda.
-        self.assertEqual(list(self.jobs["ci.yml"]), ["tests"])
+        self.assertEqual(list(self.jobs["ci.yml"]), ["tests", "tests-macos"])
         self.assertEqual(list(self.jobs["data-gate.yml"]), ["data-gate"])
-        for step in _steps(self.jobs["ci.yml"]["tests"]):
-            self.assertNotIn("data-gate", step.split("\n", 1)[0])
+        for job in self.jobs["ci.yml"].values():
+            for step in _steps(job):
+                self.assertNotIn("data-gate", step.split("\n", 1)[0])
 
     def test_top_level_permissions_are_read_only(self):
         for name, text in self.texts.items():
@@ -132,7 +135,14 @@ class BothWorkflowsTest(unittest.TestCase):
             self.assertTrue(jobs, f"{name} sem job nenhum")
             for job, text in jobs.items():
                 with self.subTest(workflow=name, job=job):
-                    self.assertRegex(text, rf"(?m)^    runs-on: {re.escape(GITHUB_RUNNER)}[ \t]*$")
+                    found = re.search(r"(?m)^    runs-on: (\S+)[ \t]*$", text)
+                    self.assertIsNotNone(found, text[:200])
+                    self.assertIn(found.group(1), HOSTED_RUNNERS)
+                    if name == "data-gate.yml" or job == "tests":
+                        self.assertEqual(found.group(1), GITHUB_RUNNER)
+                    if job == "tests-macos":
+                        self.assertEqual(found.group(1), MACOS_RUNNER)
+                        self.assertNotIn("container:", text)
                     for proibido in ("self-hosted", "runs-on: ${{", "labels:", "privileged"):
                         self.assertNotIn(proibido, text)
 
@@ -164,12 +174,14 @@ class BothWorkflowsTest(unittest.TestCase):
             if "Checkout" in step.split("\n", 1)[0]:
                 # o token sai da configuração logo depois do fetch: nada que toque em objeto do PR o usa
                 self.assertLess(_run(step).index("git fetch"), _run(step).index("git config --unset http.extraheader"))
-        self.assertEqual(headers, {CHECKOUT_HEADER})
+        self.assertEqual(len(headers), 2)
+        self.assertIn(CHECKOUT_HEADER, headers)
+        self.assertTrue(any("python3 -c" in h and "base64.b64encode" in h for h in headers))
         # o token do job entra por `env:` de passo (checkout; no portão, também os dois passos do status) —
         # nunca no `env:` do job, que valeria para todo passo
         counts = {name: len(re.findall(r"(?m)^          GITHUB_TOKEN: \$\{\{ github\.token \}\}$", text))
                   for name, text in self.texts.items()}
-        self.assertEqual(counts, {"ci.yml": 1, "data-gate.yml": 3})
+        self.assertEqual(counts, {"ci.yml": 2, "data-gate.yml": 3})
         self.assertNotRegex("".join(self.texts.values()), r"(?m)^ {3,8}GITHUB_TOKEN:")
         self.assertNotIn("ghp_", "".join(self.texts.values()))
 
@@ -198,9 +210,10 @@ class SuiteWorkflowTest(unittest.TestCase):
 
     def test_every_job_of_the_suite_runs_on_every_push(self):
         # a suíte é do PR: `if:` ali é o PR decidindo se a suíte roda
-        self.assertEqual(_guards(self.job), [])
-        self.assertNotIn("needs:", self.job)
-        self.assertNotIn("continue-on-error", self.job)
+        for job in self.jobs.values():
+            self.assertEqual(_guards(job), [])
+            self.assertNotIn("needs:", job)
+            self.assertNotIn("continue-on-error", job)
 
     def test_the_suite_installs_only_pinned_code(self):
         pip = _run(_step(self.job, "TUI opcional"))
@@ -215,11 +228,25 @@ class SuiteWorkflowTest(unittest.TestCase):
     def test_the_suite_runs_without_the_job_token(self):
         # `config.load_env` dá ao ambiente a precedência sobre o config/.env: um teste que grava um
         # token falso no .env leria o token do job, se ele ainda estivesse no ar
-        suite = _step(self.job, "unittest discover")
-        self.assertRegex(suite, r'(?m)^          GITHUB_TOKEN: ""$')
-        self.assertNotIn("GITHUB_TOKEN", _run(suite))
-        self.assertEqual(suite.count("GITHUB_TOKEN"), 1)                           # e nenhum passo depois o repõe
-        self.assertEqual(_steps(self.job)[-1], suite)
+        for name in ("tests", "tests-macos"):
+            job = self.jobs[name]
+            suite = _step(job, "unittest discover")
+            self.assertRegex(suite, r'(?m)^          GITHUB_TOKEN: ""$')
+            self.assertNotIn("GITHUB_TOKEN", _run(suite))
+            self.assertEqual(suite.count("GITHUB_TOKEN"), 1)                       # e nenhum passo depois o repõe
+            self.assertEqual(_steps(job)[-1], suite)
+
+    def test_macos_job_runs_the_suite_on_the_hosted_runner_without_a_container(self):
+        job = self.jobs["tests-macos"]
+        self.assertRegex(job, r"(?m)^    runs-on: macos-latest[ \t]*$")
+        self.assertNotIn("container:", job)
+        self.assertIn("python3 scripts/dev/run_tests.py", _run(_step(job, "unittest discover")))
+        node = _run(_step(job, "Node (os testes do painel"))
+        self.assertRegex(node, r"(?m)^V=v\d+\.\d+\.\d+\s*$")
+        self.assertEqual(len(re.findall(r"\b[0-9a-f]{64}\b", node)), 2)
+        self.assertIn("shasum -a 256 -c node-shasums", node)
+        self.assertIn('curl -fsSL -m 120 "https://nodejs.org/dist/$V/$F"', node)
+        self.assertNotIn("uses:", job)
 
     def test_suite_cancellation_never_reaches_main(self):
         block = re.search(r"(?m)^concurrency:\n((?:  .*\n)+)", self.text)

@@ -15,6 +15,7 @@ Fecha #
 ## Gates
 
 - [ ] CI verde: status `data-gate (status)` e os quatro `tests` (Python 3.11–3.14), com o run do portão já terminado
+- [ ] Revisão do Bugbot na ponta atual, ou nota no corpo de que o Bugbot estava sem crédito (ou sem revisão depois de 30 minutos de CI verde). Check pulado não conta como revisão.
 - [ ] O push passou pelo hook com a lista privada (a saída diz `com a lista privada desta máquina e o anexo fechado`); à mão: `python3 scripts/dev/public_gate.py gate --base origin/main --denylist <lista privada> --detalhes`
 
 ## Fora do escopo
