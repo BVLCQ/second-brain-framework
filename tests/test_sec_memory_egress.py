@@ -82,8 +82,10 @@ class OwnerGateAndEndpointTests(unittest.TestCase):
             with self.assertRaises(util.BrainError) as cm:
                 providers.set_slot(b, "llm", "custom", model="m", key=SECRET, base_url="http://10.1.1.1/v1")
             self.assertEqual(cm.exception.code, 4)
-            providers.set_slot(b, "embeddings", "local")  # http em host.docker.internal continua valendo
             self.assertEqual(_env_text(b), before)
+            providers.set_slot(b, "embeddings", "local")  # http em host.docker.internal continua valendo
+            self.assertIn("host.docker.internal",
+                          config.load_env(b.inst)["HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL"])
             # o dono no terminal ainda grava o provedor oficial
             res = providers.set_slot(b, "llm", "anthropic", key=SECRET)
             self.assertEqual(res["provider"], "anthropic")

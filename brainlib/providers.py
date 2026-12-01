@@ -802,12 +802,6 @@ _CLOUD_HOSTS: dict[str, dict[str, set[str]]] = {
         "openrouter": {"openrouter.ai"},
     },
 }
-_RFC1918 = (
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-)
-
 
 def hindsight_env_path(inst) -> Path:
     """Arquivo que o container de memória lê — só HINDSIGHT_API_*, nunca o config/.env inteiro."""
@@ -945,16 +939,8 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def _is_rfc1918(host: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return any(ip in net for net in _RFC1918)
-
-
 def _local_http_host(host: str) -> bool:
-    return _is_loopback(host) or host == "host.docker.internal" or _is_rfc1918(host)
+    return _is_loopback(host) or host == "host.docker.internal"
 
 
 def _allowed_hosts(slot: str, provider: str) -> set[str]:
@@ -982,7 +968,7 @@ def _check_base_url(url: str, *, slot: str, provider: str) -> None:
         raise util.BrainError("base_url precisa ser https (http só em máquina local)", code=4)
     if parsed.scheme == "http" and not (provider in ("local", "custom") and _local_http_host(host)):
         raise util.BrainError(
-            "base_url http só vale para provedor local ou custom em loopback, host.docker.internal ou rede privada",
+            "base_url http só vale para provedor local ou custom em loopback, host.docker.internal",
             code=4)
 
 
