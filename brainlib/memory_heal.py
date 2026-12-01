@@ -234,11 +234,13 @@ def _default_stages() -> dict:
             ok = setup.lmstudio_ensure(ui, cfg=brain.inst.cfg)
         else:
             ok = setup.docker_ensure(ui)
-            if ok and code in ("disk_full", "download_interrupted"):
-                # refaz a imagem (pull) e só então dá a etapa por boa: a conferência roda com o servidor no ar
+            if ok:
+                # runtime no ar: sobe o servidor (refazendo a imagem se o download falhou) e só então dá a
+                # etapa por boa. A conferência depois roda com o servidor de pé, não contra um contêiner morto.
                 mem = brain.inst.cfg["memory"]
                 mode = "full" if mem.get("extract") else "embed"
-                up = setup.compose_up(mode, ui, env_file=providers.compose_env_file(brain.inst), pull=True)
+                pull = code in ("disk_full", "download_interrupted")
+                up = setup.compose_up(mode, ui, env_file=providers.compose_env_file(brain.inst), pull=pull)
                 ok = up and setup.wait_hindsight(mem.get("url") or "http://localhost:8888", 120)
         return {"ok": bool(ok)}
 
