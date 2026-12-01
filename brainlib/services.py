@@ -7,6 +7,7 @@ está fora e espera ficar saudável — não instala no noturno. Abrir o Brain d
 from __future__ import annotations
 
 import json
+import fcntl
 import os
 import sys
 import threading
@@ -392,52 +393,66 @@ def _sync_lock_live(lock: Path) -> bool:
     return pid > 0 and util.pid_alive(pid)
 
 
-def _acquire_sync_lock(lock: Path) -> str:
-    """'ok' se este processo criou a trava, 'busy' se outro vivo a segura, 'fail' se não deu para criar.
+_HELD_LOCKS: dict[str, int] = {}
 
-    Criação atômica (O_CREAT|O_EXCL). Falha de disco não é ignorada: quem chama aborta.
+
+def _acquire_sync_lock(lock: Path) -> str:
+    """'ok' se este processo segurou a trava, 'busy' se outro a segura, 'fail' se não deu para criar.
+
+    Um flock exclusivo no mesmo arquivo. Processo morto solta a trava sozinho: não se apaga o arquivo
+    de outro processo para recriar, porque esse apagar ganhava a corrida com quem acabou de criar.
+    O descritor fica aberto até _release_sync_lock — fechar solta o flock.
     """
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o600)
     except OSError:
         return "fail"
-    for _ in range(2):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return "busy"
+    except OSError:
+        os.close(fd)
+        return "fail"
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        raw = os.read(fd, 64).decode("utf-8", "replace").strip()
         try:
-            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            if _sync_lock_live(lock):
-                return "busy"
-            try:
-                lock.unlink()
-            except OSError:
-                return "fail"
-            continue
-        except OSError:
-            return "fail"
-        try:
-            os.write(fd, str(os.getpid()).encode())
-        except OSError:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            try:
-                lock.unlink()
-            except OSError:
-                pass
-            return "fail"
-        try:
+            existing = int(raw)
+        except ValueError:
+            existing = 0
+        # Pid vivo já gravado e este processo ainda não segurou a trava: não entra.
+        # Não se apaga o arquivo — apagar ganhava a corrida com quem acabou de criar.
+        if existing > 0 and util.pid_alive(existing) and str(lock) not in _HELD_LOCKS:
+            fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
+            return "busy"
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, str(os.getpid()).encode())
+    except OSError:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
         except OSError:
             pass
-        return "ok"
-    return "fail"
+        os.close(fd)
+        return "fail"
+    _HELD_LOCKS[str(lock)] = fd
+    return "ok"
 
 
 def _release_sync_lock(lock: Path) -> None:
+    fd = _HELD_LOCKS.pop(str(lock), None)
+    if fd is None:
+        return
     try:
-        if lock.is_file() and lock.read_text(encoding="utf-8").strip() == str(os.getpid()):
-            lock.unlink()
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        os.close(fd)
     except OSError:
         pass
 

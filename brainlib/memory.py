@@ -1190,14 +1190,18 @@ def cli(args, brain) -> None:
         return
     if c == "setup":
         _headless = ("provider", "embeddings", "reranker", "key", "emb_key", "reranker_key", "model")
-        if any(getattr(args, k, None) for k in _headless):
-            # fluxo roteirizado (mesma fonte do painel e do formulário memory.mode da TUI)
+        from .providers import resolve_cli_secret
+        # A TUI tira --key do argv e manda o segredo em BRAIN_KEY. Sem isto, modo já escolhido
+        # e chave colada não grava nada.
+        key = resolve_cli_secret(getattr(args, "key", None), "BRAIN_KEY")
+        emb_key = resolve_cli_secret(getattr(args, "emb_key", None), "BRAIN_EMB_KEY")
+        reranker_key = resolve_cli_secret(getattr(args, "reranker_key", None), "BRAIN_RERANKER_KEY")
+        if any(getattr(args, k, None) for k in _headless) or key or emb_key or reranker_key:
             from .setup import configure_memory
-            from .providers import resolve_cli_secret
             data = {k: getattr(args, k, None) for k in _headless + ("mode", "approval")}
-            data["key"] = resolve_cli_secret(getattr(args, "key", None), "BRAIN_KEY")
-            data["emb_key"] = resolve_cli_secret(getattr(args, "emb_key", None), "BRAIN_EMB_KEY")
-            data["reranker_key"] = resolve_cli_secret(getattr(args, "reranker_key", None), "BRAIN_RERANKER_KEY")
+            data["key"] = key
+            data["emb_key"] = emb_key
+            data["reranker_key"] = reranker_key
             final = configure_memory(brain, data)
             print(f"✓ memória {final}")
             return
