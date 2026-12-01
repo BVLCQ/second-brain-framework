@@ -253,20 +253,47 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+# Grafias que desligam de propósito. Qualquer outro valor não vazio conta como ligado:
+# ``y``, ``enabled``, ``2``, ``sim`` não podem passar como "dono presente" (#232, falha fechada).
+_ENV_FLAG_OFF = frozenset({"0", "false", "no", "off"})
+_ENV_FLAG_ON = frozenset({"1", "true", "yes", "on"})
+_ENV_FLAG_WARNED: set[tuple[str, str]] = set()
+
+
 def _env_flag(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+    """A variável está ligada? Ausente, vazia ou grafia explicitamente falsa (``0``/``false``/``no``/``off``) = não.
+
+    O resto — inclusive valor não reconhecido — conta como sim. Lista de verdadeiros falhava aberta:
+    ``BRAIN_AGENT=y`` ou ``BRAIN_NIGHTLY=2`` desarmava o gate (#134 alargou a lista; #232 fecha).
+    Valor fora das duas listas avisa uma vez em stderr e ainda conta como ligado. ``0``/``false``/``no``/``off``
+    continuam o caminho do dono."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return False
+    s = raw.strip().lower()
+    if not s or s in _ENV_FLAG_OFF:
+        return False
+    if s not in _ENV_FLAG_ON:
+        key = (name, s)
+        if key not in _ENV_FLAG_WARNED:
+            _ENV_FLAG_WARNED.add(key)
+            print(f"aviso: {name}={raw.strip()!r} não é 1/true/yes/on nem 0/false/no/off; tratado como ligado",
+                  file=sys.stderr)
+    return True
 
 
 def is_nightly() -> bool:
     """`BRAIN_NIGHTLY` ligado? Única leitura do modo noturno (o agente headless roda sem dono presente).
 
-    Aceita qualquer valor truthy óbvio (``1``/``true``/``yes``/``on``, qualquer caixa): comparação exata com
-    ``"1"`` fazia ``BRAIN_NIGHTLY=true`` desarmar as recusas de gate em silêncio (#134)."""
+    Falha fechada (#232): só ``0``/``false``/``no``/``off`` (e vazio/ausente) desligam. Comparar com uma
+    lista de verdadeiros fazia ``BRAIN_NIGHTLY=2`` ou ``enabled`` desarmar as recusas de gate em silêncio."""
     return _env_flag("BRAIN_NIGHTLY")
 
 
 def is_agent() -> bool:
-    """`BRAIN_AGENT` ligado? Subprocesso do agente não aprova, não responde pelo dono e não aplica `brain update`."""
+    """`BRAIN_AGENT` ligado? Subprocesso do agente não aprova, não responde pelo dono e não aplica `brain update`.
+
+    Mesma leitura fechada de `is_nightly` (#232): valor não reconhecido conta como agente."""
     return _env_flag("BRAIN_AGENT")
 
 

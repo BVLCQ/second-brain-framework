@@ -114,8 +114,12 @@ class PermissionRulesTest(unittest.TestCase):
         seen = {}
         app.run_worker = lambda coro, **kw: (seen.setdefault("coro", coro), coro.close())
         app._agent = lambda argv, *a, **kw: seen.setdefault("argv", argv) and _noop()
-        answered = [mock.Mock(id="ASK-0001", answer=ALLOW_YES, context=["allow:mcp__slack__slack_send_message", "externo"]),
-                    mock.Mock(id="ASK-0002", answer=ALLOW_YES, context=["allow:mcp__x__list_files"])]
+        answered = [mock.Mock(id="ASK-0001", answer=ALLOW_YES, kind="permissao",
+                              source="logs/agent-runs.jsonl#run-1",
+                              context=["allow:mcp__slack__slack_send_message", "externo"]),
+                    mock.Mock(id="ASK-0002", answer=ALLOW_YES, kind="permissao",
+                              source="logs/agent-runs.jsonl#run-1",
+                              context=["allow:mcp__x__list_files"])]
         with mock.patch("shutil.which", return_value="/usr/bin/claude"):
             app.resume_now(answered)
         argv = seen["argv"]
