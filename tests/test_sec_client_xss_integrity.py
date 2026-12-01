@@ -453,13 +453,15 @@ class ClientXssAndIntegrityTests(unittest.TestCase):
                 argparse.Namespace(pbcmd="done", id=pid, link="https://example.com/1"), self.brain
             )
             feedback.cli(
-                argparse.Namespace(fbcmd="pushed", id=fid, number=7, url="https://example.com/1"), self.brain
+                argparse.Namespace(fbcmd="pushed", id=fid, number=7,
+                                   url="https://github.com/BVLCQ/second-brain-framework/issues/7"), self.brain
             )
         self.brain.reload()
         self.assertEqual(self.brain.state.shares[pid].status, "publicada")
         self.assertEqual(self.brain.state.shares[pid].link, "https://example.com/1")
         self.assertEqual(self.brain.state.feedbacks[fid].status, "criado")
-        self.assertEqual(self.brain.state.feedbacks[fid].url, "https://example.com/1")
+        self.assertEqual(self.brain.state.feedbacks[fid].url,
+                         "https://github.com/BVLCQ/second-brain-framework/issues/7")
 
     def test_feedback_api_helpers_and_push_validate_returned_urls(self):
         (self.brain.inst.config_dir / ".env").write_text("GITHUB_TOKEN=fake-tok-demo\n", encoding="utf-8")
