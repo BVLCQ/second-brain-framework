@@ -648,7 +648,7 @@ function homeNeeds(){
     evidence: (q.context || []).length ? "Ligado a " + q.context.join(", ") : "",
     ifYes: "A resposta volta para o agente.",
     text: "",
-    acts: '<button type="button" class="btn tiny" data-need="ask" data-id="' + esc(q.id) + '">responder</button>',
+    acts: '<a class="feed-act" href="#ask" data-need="ask" data-id="' + esc(q.id) + '">responder</a>',
   }));
   (M.proposals || []).forEach(p => items.push({
     tone: "atencao", kind: "proposta", title: p.summary || p.id,
@@ -656,7 +656,7 @@ function homeNeeds(){
     evidence: p.target ? "Alvo " + p.target : "",
     ifYes: PROP_IF[p.kind] || "Se aceitar, a proposta é aplicada.",
     text: "",
-    acts: '<button type="button" class="btn tiny primary" data-need="prop-yes" data-id="' + esc(p.id) + '">aceitar</button>' +
+    acts: '<a class="feed-act" href="#ask" data-need="prop-yes" data-id="' + esc(p.id) + '">decidir</a>' +
       '<button type="button" class="btn tiny" data-need="prop-no" data-id="' + esc(p.id) + '">rejeitar</button>',
   }));
   if (M.focus && M.focus.status === "proposto") items.push({
@@ -665,7 +665,8 @@ function homeNeeds(){
     evidence: (M.focus.blocks || []).length + " blocos",
     ifYes: "O plano fica aprovado para ir à agenda.",
     text: "",
-    acts: '<button type="button" class="btn tiny primary" data-need="focus">aprovar</button>',
+    acts: '<a class="feed-act" href="#focus">ver</a>' +
+      '<button type="button" class="btn tiny primary" data-need="focus">aprovar</button>',
   });
   (M.outbox || []).filter(m => m.status === "rascunho").forEach(m => items.push({
     tone: "info", kind: "rascunho", title: "Mensagem para " + (m.to_name || m.to || "alguém"),
@@ -673,7 +674,7 @@ function homeNeeds(){
     evidence: "",
     ifYes: "Se aprovar, a mensagem fica pronta para envio.",
     text: m.text || "",
-    acts: '<a class="btn tiny" href="#outbox">revisar</a>' +
+    acts: '<a class="feed-act" href="#outbox">revisar</a>' +
       '<button type="button" class="btn tiny primary" data-need="msg" data-id="' + esc(m.id) + '">aprovar</button>',
   }));
   if (c.mine_no_due) items.push({

@@ -288,12 +288,12 @@ def docker_ensure(ui, run=_run, which=shutil.which, fetch=None,
                                       timeout=120, fetch=fetch, pins=pins)
                 if err:
                     ui.say(f"✗ não consegui baixar/verificar o instalador do runtime de contêiner ({err}). "
-                           "Instale pelo site oficial e volte ao passo Memória.")
+                           "Instale pelo site oficial (https://get.docker.com) e volte ao passo Memória.")
                     return False
                 code, out = run(["sh", str(script)], timeout=1800)
             if code != 0:
                 ui.say(f"✗ instalação do runtime de contêiner falhou: {out[:200]}. "
-                       "Instale pelo site oficial e volte ao passo Memória.")
+                       "Instale pelo site oficial (https://get.docker.com) e volte ao passo Memória.")
                 return False
             ui.say("✓ Docker Engine instalado")
         ui.say("subindo o daemon do Docker…")
