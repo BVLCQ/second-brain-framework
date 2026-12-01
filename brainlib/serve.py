@@ -35,11 +35,24 @@ OPEN_EXTS = frozenset({
     ".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".csv", ".json",
 })
 LAUNCH_TTL_S = 30.0
-CSP = (
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "connect-src 'self'; img-src 'self' data:; font-src 'self' data:; "
-    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-)
+_csp_cache = None
+
+
+def content_security_policy() -> str:
+    """Cabeçalho CSP com o hash de cada painel. script-src não leva unsafe-inline."""
+    global _csp_cache
+    from . import panelcsp, render
+    files = [render.ASSET, render.PORTFOLIO_ASSET]
+    try:
+        key = tuple(item.stat().st_mtime_ns for item in files)
+        if _csp_cache is not None and _csp_cache[0] == key:
+            return _csp_cache[1]
+        htmls = [item.read_text(encoding="utf-8") for item in files]
+    except OSError:
+        key, htmls = None, []
+    policy = panelcsp.header_for(htmls)
+    _csp_cache = (key, policy)
+    return policy
 
 # (comando, subcomando | None) que o painel emite — nada além disso passa pela ponte.
 # Tudo que muda o mundo exterior continua nos gates do próprio CLI (--quote, aprovações).
@@ -686,7 +699,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Cabeçalhos de segurança em TODA resposta: o painel vivo não pode ser
         embebido (clickjacking numa aba maliciosa dispararia escritas suas)."""
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", content_security_policy())
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
 
@@ -709,11 +722,24 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _html(self, text: str):
+        from . import panelcsp
+        csp = None
+        try:
+            text = panelcsp.stamp(text)
+            csp = panelcsp.header_for([text])
+        except ValueError:
+            csp = None
         body = text.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self._sec()
+        if csp:
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", csp)
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+        else:
+            self._sec()
         self.end_headers()
         self.wfile.write(body)
 
@@ -1452,7 +1478,7 @@ def serve(inst, port: int = 8787, open_browser: bool = False) -> int:
         print("  ⚠ outra ponte desta instância já está no ar: esta não vira a ponte do app (só esta URL)")
     if open_browser:
         ticket = mint_launch_ticket(state)
-        util.open_url(f"{base}#k={ticket}")
+        util.open_url(f"{base}?k={ticket}")
     def _sair(*_a):
         raise KeyboardInterrupt                  # SIGTERM/SIGINT caem no mesmo caminho de limpeza
 
