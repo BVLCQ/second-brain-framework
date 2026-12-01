@@ -23,6 +23,9 @@ from brainlib import opener, platform_entry, setup, util  # noqa: E402
 LIB = ROOT / "brainlib"
 # plano guides/plans/platform-support.md (Fase 1.5) mais a borda que já existia
 ALLOWED = {
+    # config.py cita osascript só como nome de programa vetado ao agente (_LAUNCHERS):
+    # é política de comando, não código de plataforma.
+    "config.py",
     "opener.py",
     "launcher.py",
     "runner.py",

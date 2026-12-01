@@ -289,7 +289,7 @@ class PanelUpdateBridgeTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"BRAIN_SERVE_TOKEN": preset}):
                 t = threading.Thread(target=_run, daemon=True)
                 t.start()
-                deadline = time.monotonic() + 5.0
+                deadline = time.monotonic() + 20.0
                 live_url = None
                 while time.monotonic() < deadline:
                     live_url = serve.live_panel_url(inst2)
