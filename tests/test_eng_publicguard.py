@@ -102,12 +102,13 @@ class TestCompactPhoneGuard(_PublicguardCase):
             "#12345",
             "v1.2.3.4",
             "11222333000181123",
-            "11999999999-demo",
-            "+5511999999999-demo",
         ]
         for sample in passing:
             with self.subTest(sample=sample):
                 self.assertEqual(publicguard.scan(self.inst, sample), [])
+        for sample in ("11999999999-demo", "+5511999999999-demo"):
+            with self.subTest(sample=sample):
+                self.assertEqual(publicguard.scan(self.inst, sample), [("telefone", 1)])
         cnpj_hits = publicguard.scan(self.inst, "11222333000181")
         self.assertNotIn("telefone", {k for k, _ in cnpj_hits})
         self.assertEqual(cnpj_hits, [("CPF/CNPJ", 1)])

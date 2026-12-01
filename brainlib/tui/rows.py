@@ -661,10 +661,15 @@ def d_prop(store, it) -> Doc:
         kv.append(("fica", titled(store, r.into)))
     doc.kv(kv + [("evidência", Text(r.evidence or "—"))])
     if r.kind == "framework":
+        from .. import feedback as feedback_mod
+        sha = feedback_mod.proposal_text_sha(r.issue_title or "", r.issue_body or "")
         doc.sec("Issue pública (o que sobe no GitHub)").p(Text(r.issue_title, "bold")).p(r.issue_body)
+        doc.p((f"  hash do texto: {sha}", DIM))
         if r.feedback:
             doc.p((f"  issue registrada: {r.feedback}", DIM))
-    doc.sec("Se você aceitar").cmd(f"brain proposal accept {r.id} --quote \"…\"")
+        doc.sec("Se você aceitar").cmd(f'brain proposal accept {r.id} --quote "ok" --text-sha {sha}')
+    else:
+        doc.sec("Se você aceitar").cmd(f"brain proposal accept {r.id} --quote \"…\"")
     doc.p(("  depois: " + EFFECT.get(r.kind, EFFECT["outro"]).format(t=r.target or "TASK-####", i=r.into or "TASK-####"), DIM))
     doc.blank().p(("O cérebro não fecha nem altera nada sozinho. Rejeitada, a proposta só volta com evidência nova.", DIM))
     return doc

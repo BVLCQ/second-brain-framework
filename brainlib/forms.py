@@ -338,6 +338,11 @@ def _forms() -> list[Form]:
         # ── propostas e perguntas ────────────────────────────────────────────
         Form("proposal.accept", "Aceitar {id}", ("proposal", "accept", "{id}", "--quote", "{quote}"), (
             F("quote", "sua resposta", req=True, ph="ok, pode fechar", auto="surface"),
+            F("issue_title", "título público", init="@issue_title", show={"@kind": ["framework"]}),
+            F("issue_body", "texto público", multi=True, init="@issue_body", show={"@kind": ["framework"]},
+              ph="o corpo que vira issue — confira antes de aceitar"),
+            F("text_sha", "hash do texto", req=True, init="@text_sha", show={"@kind": ["framework"]},
+              arg="--text-sha", ph="o hash mostrado junto do título e do corpo"),
             F("how", "como foi", req=True, init="@summary", show={"@kind": ["fechar-acao"]}),
             F("effort", "novo esforço", req=True, ph="90m · 2h · 1h30", check="duration", show={"@kind": ["reestimar"]})),
             sub="{summary}", gate=True,

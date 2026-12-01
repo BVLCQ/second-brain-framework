@@ -469,9 +469,11 @@ class FrameworkProposalTests(unittest.TestCase):
         return self.brain.record_one({"type": "proposal.opened", "by": "agent", "prov": "observado",
                                       "source": "chat", "data": data})["id"]
 
-    def _accept(self, pid):
+    def _accept(self, pid, text_sha=None):
         self.brain.record_one({"type": "proposal.accepted", "id": pid, "by": "owner", "data": {"quote": "ok"}})
-        return feedback.from_proposal(self.brain, pid)
+        prop = self.brain.state.proposals[pid]
+        sha = feedback.proposal_text_sha(prop.issue_title, prop.issue_body) if text_sha is None else text_sha
+        return feedback.from_proposal(self.brain, pid, text_sha=sha)
 
     def test_aceitar_cria_fb_e_issue_com_o_texto_publico(self):
         self._token()
@@ -568,8 +570,9 @@ class FrameworkProposalTests(unittest.TestCase):
                                    "--by", "agent", "--prov", "observado", "--source", "chat"])
             self.assertEqual(rc, 0)
             self.assertIn("vira issue", out.getvalue())
+            sha = feedback.proposal_text_sha(self.TITLE, self.BODY)
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                rc = cli_mod.main(["proposal", "accept", "PROP-0001", "--quote", "ok"])
+                rc = cli_mod.main(["proposal", "accept", "PROP-0001", "--quote", "ok", "--text-sha", sha])
             self.assertEqual(rc, 0)
             self.assertIn("FB-0001 (criado)", out.getvalue())
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

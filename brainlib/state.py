@@ -30,6 +30,7 @@ class Person:
     relation: str = ""
     email: str = ""
     added: str = ""
+    demo: bool = False          # identidade fictícia declarada: o portão público não trata o nome como vazamento
 
     def names(self) -> list[str]:
         return [self.name, self.id, *self.aliases] + ([self.email] if self.email else [])
@@ -458,7 +459,8 @@ def apply(st: State, ev: dict) -> None:
 
     if t == "person.added":
         st.people[eid] = Person(eid, data["name"], list(data.get("aliases", [])), data.get("role", ""),
-                                data.get("relation", ""), data.get("email", ""), ev.get("date", ""))
+                                data.get("relation", ""), data.get("email", ""), ev.get("date", ""),
+                                bool(data.get("demo")))
     elif t == "person.updated":
         p = st.people[eid]
         for a in data.get("aliases_add", []):
@@ -467,6 +469,8 @@ def apply(st: State, ev: dict) -> None:
         for f in ("name", "role", "relation", "email"):
             if data.get(f):
                 setattr(p, f, data[f])
+        if "demo" in data:
+            p.demo = bool(data["demo"])
     elif t == "person.merged":
         _merge_person(st, eid, data["into"])
 

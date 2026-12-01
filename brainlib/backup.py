@@ -115,10 +115,29 @@ def _list(token: str, folder: str) -> list[dict]:
     return [f for f in json.loads(body.decode()).get("files", []) if _ours(f.get("name", ""))]
 
 
+def _local_destination(brain, local: str) -> Path:
+    """Pasta do zip local. Agente e noturno não escolhem destino; com [backup].local_dir, só ali."""
+    from . import gates
+    gates.require_owner_present("backup local")
+    dest = Path(local).expanduser()
+    configured = str((brain.inst.cfg.get("backup") or {}).get("local_dir") or "").strip()
+    if configured:
+        root = Path(configured).expanduser().resolve()
+        try:
+            got = dest.resolve()
+        except OSError:
+            got = dest.absolute()
+        if got != root and root not in got.parents:
+            raise util.BrainError(
+                "backup local: a pasta fica fora de [backup].local_dir — o destino configurado é o único permitido",
+                code=4)
+    return dest
+
+
 def run(brain, local: str | None = None) -> str:
     keep = max(int(brain.inst.cfg["backup"]["keep"]), 1)     # keep = 0 apagaria o backup que acabou de ser feito
     if local:
-        dest = Path(local).expanduser()
+        dest = _local_destination(brain, local)
         dest.mkdir(parents=True, exist_ok=True)
         zpath, skipped = make_zip(brain, dest)
         old = sorted((p for p in dest.glob(f"{PREFIX}*.zip") if _ours(p.name) and p.is_file() and not p.is_symlink()),

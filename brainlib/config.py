@@ -88,7 +88,10 @@ DEFAULTS: dict = {
             "model": "claude-haiku-5-5", "effort": "",   # modelo e esforço do claude nas ações ⚡ ("" = padrão do claude)
             "open": {}},                  # sinônimo antigo de [open]; extensão → aplicativo
     "open": {"mode": "auto", "ide": ""},  # auto = IDE se houver, senão leitor; ide = aplicativo padrão
-    "backup": {"enabled": False, "max_file_mb": 50, "keep": 8, "weekday": 7},
+    "backup": {"enabled": False, "max_file_mb": 50, "keep": 8, "weekday": 7, "local_dir": ""},
+    # require_signature fica false: os commits deste repo não são assinados. Ligar (ou apontar
+    # allowed_signers/trusted_key) recusa ponta sem assinatura e não move o HEAD.
+    "update": {"require_signature": False, "allowed_signers": "", "trusted_key": ""},
     "views": {"wins_weeks": 8, "timeline_back_days": 90, "timeline_ahead_days": 45,
               "stale_project_days": 14, "aging_warn_days": 7},
 }

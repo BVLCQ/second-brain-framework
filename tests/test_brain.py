@@ -1712,6 +1712,9 @@ class UpstreamTests(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("push bloqueado", bad.stderr)
         self._git(self.b, "reset", "-q", "--hard", "origin/main")
+        brain = self.b / "brain"
+        if brain.exists():
+            brain.chmod(0o755)   # o reset devolve o arquivo sem +x; sem isso o hook barra (fail-closed)
         (self.b / "brainlib" / "feature.py").write_text("x = 1\n", encoding="utf-8")
         self._commit(self.b, "ok")
         good = subprocess.run(["git", "-C", str(self.b), "push", "origin", "HEAD:main"], capture_output=True, text=True)

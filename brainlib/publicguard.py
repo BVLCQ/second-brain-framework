@@ -9,7 +9,7 @@ Regras (cada uma devolve só o TIPO e a LINHA do achado, nunca o valor: o valor 
   · ID do vault — TASK-####, OPP-####, ASK-#### … (o leitor público não os resolve e dizem do dono)
   · imagem/print — `![](…)`, `<img>`, anexos do GitHub, data: URI, nome de arquivo de imagem/vídeo/PDF
   · link — só github.com, example.* e localhost; o resto (Drive, Slack, Jira, Notion, Granola…) é interno
-  · e-mail — só em domínio reservado (example.com/.org/.net, .test, .localhost) ou com `-demo` no nome
+  · e-mail — só em domínio reservado (example.com/.org/.net, .test, .localhost); `*-demo` não isenta e-mail, CPF nem IP
   · @menção — o GitHub avisaria uma pessoa real (decorador em código `inline` é ignorado)
   · telefone, CPF, CNPJ, IP — dado pessoal
   · ID opaco — id de doc do Drive/Slack: sequência longa de letras e números
@@ -21,7 +21,9 @@ Contra isso vale a regra do template: exemplos sempre com os dados fictícios da
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import config, util
 
@@ -38,7 +40,9 @@ _IMG_RES = [
     re.compile(r"data:[a-z0-9/+.-]+;base64", re.I),
     re.compile(r"\b[\w./-]+\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?|svg|mp4|mov|mkv|webm|m4a|mp3|wav|pdf)\b", re.I),
 ]
-_URL_RE = re.compile(r"\bhttps?://([^\s/)>\]\"'`]+)", re.I)
+_URL_RE = re.compile(r"\bhttps?://[^\s)>\]\"'`]+", re.I)
+# Quebras que str.splitlines() honra. Um bloco de código que só preserva `\n` encurta a lista e o zip() para cedo.
+_LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 _INTERNAL_RE = re.compile(
     r"\b(?:docs|drive|mail|calendar|meet)\.google\.com|\.atlassian\.net|notion\.(?:so|site)|granola\.ai|"
     r"\.slack\.com|figma\.com|miro\.com|zoom\.us|\.sharepoint\.com|\.box\.com|dropbox\.com", re.I)
@@ -62,15 +66,33 @@ _COMMIT_CTX_RE = re.compile(
     r"\b(?:commit|commits|sha|sha-?1|git|rebase|cherry-?pick|revert|merge|hash)\b|github\.com/[^\s]+/commit/",
     re.I,
 )
-_DEMO_RE = re.compile(r"[\w.]+-demo\b", re.I)
 _FENCE_RE = re.compile(r"```.*?```", re.S)
 _INLINE_RE = re.compile(r"`[^`\n]*`")
 
 
 def _code_free(text: str) -> str:
-    """Texto sem blocos/trechos de código, preservando as quebras de linha (para a linha do achado)."""
-    blank = lambda m: re.sub(r"[^\n]", " ", m.group(0))  # noqa: E731
+    """Texto sem blocos/trechos de código, preservando toda quebra que `splitlines` honra."""
+    def blank(m: re.Match) -> str:
+        return "".join(ch if ch in _LINE_BREAKS else " " for ch in m.group(0))
     return _INLINE_RE.sub(blank, _FENCE_RE.sub(blank, text))
+
+
+def _visible(text: str) -> str:
+    """NFKC e sem caracteres de formato (Cf): hífen suave, zero-width, BOM e bidi não escondem o detector."""
+    text = unicodedata.normalize("NFKC", text or "")
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
+def _external_link(line: str, hosts: set[str]) -> bool:
+    """Host de verdade (`urlsplit.hostname`). Autoridade com `@` (userinfo) nunca é o host antes do primeiro `:`."""
+    for m in _URL_RE.finditer(line):
+        parts = urlsplit(m.group(0))
+        if "@" in (parts.netloc or ""):
+            return True
+        host = (parts.hostname or "").lower().rstrip(".")
+        if host not in hosts:
+            return True
+    return False
 
 
 def _opaque(token: str, line: str = "") -> bool:
@@ -138,20 +160,23 @@ def _is_version_like(line: str, m: re.Match) -> bool:
 def scan(inst: config.Instance, text: str, extra_hosts: tuple[str, ...] = ()) -> list[tuple[str, int]]:
     """[(tipo, linha)] de cada achado, sem repetir o mesmo tipo na mesma linha. Nunca devolve o valor."""
     from . import upstream
-    term_res = [(kind, re.compile(r"(?<![\w])" + re.escape(t) + r"(?![\w])", re.I))
-                for t, kind in upstream._leak_terms(inst)]
+    demo: set[str] = set()
+    term_res = [(kind, upstream._term_regex(t, kind)) for t, kind in upstream._leak_terms(inst, demo=demo)]
     home = str(Path.home())
     hosts = ALLOWED_HOSTS | {h.lower() for h in extra_hosts}
     found: list[tuple[str, int]] = []
-    text = text or ""
-    plain = _DEMO_RE.sub(lambda m: "x" * len(m.group(0)), text)       # `-demo` marca dado fictício declarado
-    nocode = _code_free(plain)
-    raws, lines, bares = text.splitlines() or [""], plain.splitlines() or [""], nocode.splitlines() or [""]
-    for n, (raw, line, bare) in enumerate(zip(raws, lines, bares), start=1):
-        hits: list[str] = [h[0] for h in upstream._scan_line(raw, term_res, home)]
+    # Uma lista só de linhas: separador que não é LF dentro de código não pode encurtar a cópia sem código.
+    text = "\n".join((text or "").splitlines())
+    nocode = _code_free(text)
+    raws, bares = text.splitlines() or [""], nocode.splitlines() or [""]
+    if len(bares) != len(raws):
+        raise util.BrainError("varredura do texto público não cobriu todas as linhas — recusado", code=4)
+    for n, (raw, bare_raw) in enumerate(zip(raws, bares), start=1):
+        line, bare = _visible(raw), _visible(bare_raw)
+        hits: list[str] = [h[0] for h in upstream._scan_line(raw, term_res, home, demo)]
         if any(rx.search(line) for rx in _IMG_RES):
             hits.append("imagem ou print")
-        if any(m.group(1).split(":")[0].lower() not in hosts for m in _URL_RE.finditer(line)):
+        if _external_link(line, hosts):
             hits.append("link externo")
         if _INTERNAL_RE.search(line):
             hits.append("link interno")
