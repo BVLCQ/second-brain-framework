@@ -165,6 +165,14 @@ class QuerySqlBoundTests(unittest.TestCase):
                 index.query_sql(con, bad)
         self.assertEqual(index.query_sql(con, "SELECT 1 AS n")[0]["n"], 1)
 
+    def test_oversized_value_hits_the_length_cap(self):
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        with self.assertRaises(util.BrainError) as cm:
+            index.query_sql(con, "select length(zeroblob(20000000))")
+        self.assertEqual(cm.exception.code, 4)
+        self.assertEqual(index.query_sql(con, "SELECT 2 AS n")[0]["n"], 2)
+
 
 class LedgerUntrustedTests(unittest.TestCase):
     HOOK = ROOT / "services" / "hooks" / "recall_context.py"
@@ -220,6 +228,22 @@ class LedgerUntrustedTests(unittest.TestCase):
         self.assertTrue(bullets)
         self.assertTrue(all(len(ln) <= 160 for ln in bullets), [len(ln) for ln in bullets])
         self.assertIn(eid, bullets[0])
+
+
+class TerminalStringTests(unittest.TestCase):
+    def test_strip_drops_esc_without_a_textual_app(self):
+        from brainlib.tui.sanitize import strip_terminal_controls
+        raw = "\x1b]52;c;QQ==\x1b\\"
+        out = strip_terminal_controls(raw)
+        self.assertNotIn("\x1b", out)
+        self.assertIn("]52;c;QQ==", out)
+        self.assertEqual(strip_terminal_controls("a\nb\tc"), "a\nb\tc")
+        self.assertNotIn("\x7f", strip_terminal_controls("a\x7fb"))
+        self.assertNotIn("\u009b", strip_terminal_controls("a\u009bb"))
+        cleared = strip_terminal_controls("antes\x1b[2Jdepois")
+        self.assertNotIn("\x1b", cleared)
+        self.assertIn("antes", cleared)
+        self.assertIn("depois", cleared)
 
 
 @unittest.skipUnless(HAVE_TEXTUAL, "textual não instalado (./brain tui --setup)")
