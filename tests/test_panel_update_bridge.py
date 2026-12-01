@@ -304,14 +304,14 @@ class PanelUpdateBridgeTests(unittest.TestCase):
                 t = threading.Thread(target=_run, daemon=True)
                 t.start()
                 deadline = time.monotonic() + 20.0
-                # live_panel_url apaga o registro quando o ping falha: não pode ser sondado antes de a
-                # ponte atender (o fio ainda está subindo). Espera um ping autenticado e só então confere.
+                # live_panel_url tem ping de 0.5 s e apaga o registro se falhar: lento no runner do macOS.
+                # Aqui espera um ping autenticado (ponte de pé) e lê a URL que a ponte gravou.
                 live_url = None
                 while time.monotonic() < deadline:
                     st = serve._Handler.state
                     if st is not None and getattr(st, "httpd", None) is not None \
                             and serve.live_url_file(inst2).exists() and _ping_ok(st.port, preset):
-                        live_url = serve.live_panel_url(inst2)
+                        live_url = json.loads(serve.live_url_file(inst2).read_text(encoding="utf-8"))["url"]
                         break
                     time.sleep(0.05)
                 self.assertIsNotNone(live_url)
