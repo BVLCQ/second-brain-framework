@@ -1545,10 +1545,10 @@ def _fmt_models(s: str) -> str:
     return s.replace(",", " · ") if s else ""
 
 
-def _lms_state() -> str:
+def _lms_state(cfg: dict | None = None) -> str:
     """`up` · `installed` · `missing` — estado do LM Studio na máquina (probe de :1234)."""
     from . import setup                                        # lazy: setup importa providers
-    return setup.lmstudio_state()
+    return setup.lmstudio_state(cfg=cfg)
 
 
 def cli(args, brain) -> None:
@@ -1593,7 +1593,7 @@ def cli(args, brain) -> None:
             _egress = ("embeddings local — os vetores não saem da máquina; o LLM continua na nuvem (o texto do "
                        "vault vai a ele no full)" if _is_full else "embeddings local — nada sai da máquina")
             print(f"  {_egress}")
-            _state = _lms_state()
+            _state = _lms_state(brain.inst.cfg)
             if _state == "up":
                 print("  ✓ LM Studio respondendo em :1234")
             else:

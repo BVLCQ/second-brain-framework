@@ -163,7 +163,8 @@ def verify_roundtrip(brain, *, hs=None, mode: str | None = None) -> dict:
             "metadata": {"vault_path": PROBE_DOC},
         }], async_=False)
         found = client.recall(bank, "pao quente")
-        if not _hit(found, PROBE_DOC, "pao quente"):
+        # só conta o documento de prova (id ou a frase exata): um cofre com outra padaria não passa
+        if not _hit(found, PROBE_DOC, PROBE_TEXT):
             return _result(False, "verify_miss")
         return {"ok": True, "code": "", "message": READY, "stage": "verify"}
     except util.BrainError as e:
@@ -200,21 +201,25 @@ def _free_port() -> int | None:
 
 
 def _start_on_free_port(brain, ui) -> dict:
-    """8888 ocupada: sobe o mesmo servidor numa porta livre e aponta [memory].url para ela."""
-    from . import config, setup
+    """8888 ocupada: sobe o mesmo servidor numa porta livre. A porta vai para config/hindsight.env (o arquivo
+    que todo `compose up`, inclusive o do watchdog, lê) e [memory].url aponta para ela."""
+    from . import config, providers, setup
     port = _free_port()
     if port is None:
         return {"ok": False, "code": "port_busy"}
-    import os
-    os.environ["HINDSIGHT_API_PORT"] = str(port)
     mem = brain.inst.cfg["memory"]
     mode = "full" if mem.get("extract") else "embed"
-    env = brain.inst.env_file if brain.inst.env_file.exists() else None
     url = f"http://127.0.0.1:{port}"
-    if not setup.compose_up(mode, ui, env_file=env) or not setup.wait_hindsight(url, 30):
+    providers.write_memory_env(brain.inst, {"HINDSIGHT_API_PORT": str(port)})
+    if not setup.compose_up(mode, ui, env_file=providers.compose_env_file(brain.inst)):
+        # não subiu: a porta gravada não pode ficar apontando para um servidor que não existe
+        providers.write_memory_env(brain.inst, {}, unset=["HINDSIGHT_API_PORT"])
         return {"ok": False, "code": "port_busy"}
     config.set_keys(brain.inst, "memory", {"url": url})
     brain.inst.cfg.setdefault("memory", {})["url"] = url
+    if not setup.wait_hindsight(url, 120):
+        # o contêiner já está na porta nova e a config a conhece: o reparo refaz só a partida
+        return {"ok": False, "code": "runtime_stopped"}
     return {"ok": True}
 
 
@@ -223,19 +228,22 @@ def _default_stages() -> dict:
     from . import setup
 
     def _install(brain, code: str) -> dict:
+        from . import providers
         ui = setup._SayOnly()
         if code == "lmstudio_model_missing":
             ok = setup.lmstudio_ensure(ui, cfg=brain.inst.cfg)
         else:
             ok = setup.docker_ensure(ui)
             if ok and code in ("disk_full", "download_interrupted"):
+                # refaz a imagem (pull) e só então dá a etapa por boa: a conferência roda com o servidor no ar
                 mem = brain.inst.cfg["memory"]
                 mode = "full" if mem.get("extract") else "embed"
-                env = brain.inst.env_file if brain.inst.env_file.exists() else None
-                ok = setup.compose_up(mode, ui, env_file=env)
+                up = setup.compose_up(mode, ui, env_file=providers.compose_env_file(brain.inst), pull=True)
+                ok = up and setup.wait_hindsight(mem.get("url") or "http://localhost:8888", 120)
         return {"ok": bool(ok)}
 
     def _start(brain, code: str) -> dict:
+        from . import providers
         ui = setup._SayOnly()
         if code == "port_busy":
             return _start_on_free_port(brain, ui)
@@ -244,9 +252,8 @@ def _default_stages() -> dict:
                 return {"ok": False, "code": "runtime_stopped"}
         mem = brain.inst.cfg["memory"]
         mode = "full" if mem.get("extract") else "embed"
-        env = brain.inst.env_file if brain.inst.env_file.exists() else None
-        up = setup.compose_up(mode, ui, env_file=env)
-        if not up or not setup.wait_hindsight(mem.get("url") or "http://localhost:8888", 30):
+        up = setup.compose_up(mode, ui, env_file=providers.compose_env_file(brain.inst))
+        if not up or not setup.wait_hindsight(mem.get("url") or "http://localhost:8888", 120):
             return {"ok": False, "code": code or "runtime_stopped"}
         return {"ok": True}
 

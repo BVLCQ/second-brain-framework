@@ -572,16 +572,19 @@ def _open_via_wsl(target: str) -> bool:
     if not tool:
         return False
     try:
-        subprocess.Popen(
+        proc = subprocess.Popen(
             [tool, target],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-        return True
     except OSError:
         return False
+    # o visualizador pode durar o que o painel durar: recolhe o filho em segundo plano (sem zumbi, como opener._spawn)
+    import threading
+    threading.Thread(target=proc.wait, daemon=True).start()
+    return True
 
 
 def open_url(url: str) -> bool:

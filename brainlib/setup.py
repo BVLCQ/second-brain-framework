@@ -338,15 +338,17 @@ def wait_hindsight(url: str, seconds: int = 120) -> bool:
     return False
 
 
-def compose_up(mode: str, ui: ConsoleUI, env_file: Path | None = None) -> bool:
-    """Sobe o Hindsight (OrbStack/docker). embed = base; full = base + override com --env-file."""
+def compose_up(mode: str, ui: ConsoleUI, env_file: Path | None = None, *, pull: bool = False) -> bool:
+    """Sobe o Hindsight (OrbStack/docker). embed = base; full = base + override com --env-file.
+    `pull` refaz as imagens antes (reparo de download interrompido ou disco cheio)."""
     cmd = ["docker", "compose"]
-    if mode == "full" and env_file is not None:
+    # full: o env_file leva as chaves de LLM/embeddings. embed: só o hindsight.env entra (porta da API).
+    if env_file is not None and (mode == "full" or Path(env_file).name == "hindsight.env"):
         cmd += ["--env-file", str(env_file)]
     cmd += ["-f", str(FRAMEWORK / "services" / "compose.yaml")]
     if mode == "full":
         cmd += ["-f", str(FRAMEWORK / "services" / "compose.full.yaml")]
-    cmd += ["up", "-d"]
+    cmd += ["up", "--pull", "always", "-d"] if pull else ["up", "-d"]
     code, out = _run(cmd, cwd=FRAMEWORK, timeout=300)
     if code != 0:
         from . import memory_heal as _heal
@@ -1258,6 +1260,9 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
     mode = mode_hint or ui.choice("Memória: modo", ["none", "embed", "full"], cur if cur != "none" else "embed")
     if mode == "none":
         memory._apply_mode(brain, "none")
+        # memória desligada: a pendência de reparo deixa de existir (senão o doctor --fix recriaria o contêiner)
+        from . import memory_heal as _heal
+        _heal.clear_state(brain.inst)
         return
     if not docker_available() and hindsight_health(url) is None:
         ui.say("Docker/OrbStack — o Brain instala e sobe sozinho:")
@@ -1299,7 +1304,8 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
         )
     if health is None:
         ui.say("subindo a memória…")
-        if compose_up(mode, ui, env_file=env_file) and not wait_hindsight(url, 120):
+        # falha do compose também conta: sem isso o reparo nunca refaz a partida (o estado não é gravado)
+        if not compose_up(mode, ui, env_file=env_file) or not wait_hindsight(url, 120):
             from . import memory_heal as _heal
             _heal.save_state(brain.inst, code="runtime_stopped", stage="start")
             ui.say("✗ " + _heal.text("runtime_stopped"))
@@ -1308,7 +1314,7 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
         _recreate_mark(brain).unlink(missing_ok=True)
     elif env_changed:
         ui.say("recriando a memória com os provedores escolhidos…")
-        if compose_up(mode, ui, env_file=env_file) and not wait_hindsight(url, 120):
+        if not compose_up(mode, ui, env_file=env_file) or not wait_hindsight(url, 120):
             from . import memory_heal as _heal
             _heal.save_state(brain.inst, code="runtime_stopped", stage="start")
             ui.say("⚠ " + _heal.text("runtime_stopped"))
