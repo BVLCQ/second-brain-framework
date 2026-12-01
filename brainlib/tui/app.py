@@ -34,6 +34,7 @@ from .. import planning
 from .. import search as search_mod
 from .. import util
 from . import bridge, rows
+from .sanitize import strip_terminal_controls
 from .modals import (AgentModal, ChoiceModal, ConfirmModal, Field, FilterModal, FormModal, FormSpec, PickerModal,
                      PickItem, TextModal)
 from .ask_keys import AskKeys
@@ -726,6 +727,7 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
 
     # ── log ────────────────────────────────────────────────────────────────
     def log_line(self, text: str, style: str = "") -> None:
+        text = strip_terminal_controls(text)
         t = Text()
         t.append(util.now().strftime("%H:%M ") if self.is_mounted else "", "dim")
         t.append(text, style)
@@ -795,7 +797,7 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
         from rich.text import Text
         from .modals import TextModal
         try:
-            raw = opener.read_text(self.inst, rel)
+            raw = strip_terminal_controls(opener.read_text(self.inst, rel))
         except util.BrainError as e:
             self.log_line(str(e), "yellow")
             return
@@ -1211,7 +1213,7 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
                 self.query_one("#detailwrap").border_subtitle = self._detail_subtitle()
                 self.redraw()
             if show and ok and any(outs):
-                self.push_screen(TextModal(show, Text("\n\n".join(o for o in outs if o))))
+                self.push_screen(TextModal(show, Text(strip_terminal_controls("\n\n".join(o for o in outs if o)))))
             if ok and after:
                 shown, self.face = self.face, face       # o `after` mexe na navegação da face onde o comando nasceu
                 try:

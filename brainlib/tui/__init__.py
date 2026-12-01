@@ -34,13 +34,15 @@ def setup(root: Path = FRAMEWORK) -> None:
     if not _venv_python(root).exists():
         print(f"→ criando {VENV}")
         try:
-            subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, timeout=VENV_TIMEOUT_S)
+            # -I e cwd no framework: um venv.py (ou json.py) no diretório de quem chamou não entra no sys.path.
+            subprocess.run([sys.executable, "-I", "-m", "venv", str(venv)], check=True, timeout=VENV_TIMEOUT_S,
+                           cwd=FRAMEWORK)
         except subprocess.TimeoutExpired:
             raise util.BrainError(f"tempo esgotado ({VENV_TIMEOUT_S}s) ao criar venv", code=3)
     print("→ instalando dependências (versões e hashes travados)")
     try:
-        subprocess.run([str(_venv_python(root)), "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
-                        "--require-hashes", "-r", str(reqs)], check=True, timeout=PIP_TIMEOUT_S)
+        subprocess.run([str(_venv_python(root)), "-I", "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                        "--require-hashes", "-r", str(reqs)], check=True, timeout=PIP_TIMEOUT_S, cwd=FRAMEWORK)
     except subprocess.TimeoutExpired:
         raise util.BrainError(f"tempo esgotado ({PIP_TIMEOUT_S}s) ao rodar pip", code=3)
     print("✓ TUI pronta: ./brain tui")

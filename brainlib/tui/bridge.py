@@ -162,16 +162,22 @@ def _agent_name(cfg: dict) -> str | None:
     return None
 
 
-def agent_argv(cfg: dict, prompt: str, run_id: str | None = None, extra_allow: list[str] | None = None) -> list[str] | None:
-    """Comando headless do agente configurado ([runner] em brain.toml), com o prompt dado. `run_id` entra no prompt."""
+def agent_argv(cfg: dict, prompt: str, run_id: str | None = None, extra_allow: list[str] | None = None,
+               *, allow_bypass: bool = False) -> list[str] | None:
+    """Comando headless do agente configurado ([runner] em brain.toml), com o prompt dado. `run_id` entra no prompt.
+
+    Painel e TUI chamam sem `allow_bypass` (padrão OFF): `--force`, `--full-auto`, `--dangerously-skip-permissions`
+    e `--yolo` não sobem. Um terminal interativo com o dono presente passa `allow_bypass=True` se quiser o bypass.
+    """
     r = cfg["runner"]
     full = run_prefix(run_id) + prompt
     if r.get("command"):
-        return [part.replace("{prompt}", full) for part in shlex.split(r["command"])]
+        argv = [part.replace("{prompt}", full) for part in shlex.split(r["command"])]
+        return runner.strip_bypass(argv, allow_bypass=allow_bypass)
     name = _agent_name(cfg)
     if name is None:
         return None
-    argv = [p.replace("{prompt}", full) for p in runner.PRESETS[name]]
+    argv = runner.strip_bypass([p.replace("{prompt}", full) for p in runner.PRESETS[name]], allow_bypass=allow_bypass)
     if name == "claude":
         disallowed = runner.disallowed_tools(cfg)
         flags = _claude_flags(cfg) + (["--disallowedTools", *disallowed] if disallowed else [])
