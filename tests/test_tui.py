@@ -242,10 +242,14 @@ class DetailTest(unittest.TestCase):
             clicks = [sp.style.meta["@click"] for sp in doc.spans if getattr(sp.style, "meta", None) and "open_file" in sp.style.meta.get("@click", "")]
             self.assertIn(f"app.open_file({rel!r})", clicks)
             # app por extensão; sem mapa = padrão do sistema; fora do vault é recusado
-            self.assertEqual(opener.argv_for(inst.cfg, Path("/v/a.md"), "darwin"), ["open", "-a", "Cursor", "/v/a.md"])
-            self.assertEqual(opener.argv_for(inst.cfg, Path("/v/a.MP4"), "darwin"), ["open", "-a", "VLC", "/v/a.MP4"])
-            self.assertEqual(opener.argv_for(inst.cfg, Path("/v/a.pdf"), "darwin"), ["open", "/v/a.pdf"])
-            self.assertEqual(opener.argv_for(inst.cfg, Path("/v/a.pdf"), "linux"), ["xdg-open", "/v/a.pdf"])
+            # VLC só entra se o .app resolve direto em /Applications (aqui, uma pasta falsa)
+            apps = Path(tmp) / "Applications"
+            (apps / "VLC.app").mkdir(parents=True)
+            with mock.patch.object(opener, "APPLICATIONS", apps):
+                self.assertEqual(opener.argv_for(inst.cfg, Path("/v/a.md"), "darwin"), ["open", "-a", "Cursor", "/v/a.md"])
+                self.assertEqual(opener.argv_for(inst.cfg, Path("/v/a.MP4"), "darwin"), ["open", "-a", "VLC", "/v/a.MP4"])
+                self.assertEqual(opener.argv_for(inst.cfg, Path("/v/a.pdf"), "darwin"), ["open", "/v/a.pdf"])
+                self.assertEqual(opener.argv_for(inst.cfg, Path("/v/a.pdf"), "linux"), ["xdg-open", "/v/a.pdf"])
             for bad in ("../config/brain.toml", "/etc/hosts", "RAW/nao-existe.md"):
                 with self.assertRaises(util.BrainError):
                     opener.resolve(inst, bad)

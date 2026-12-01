@@ -41,9 +41,28 @@ def render_html(m: dict, asset: Path = ASSET) -> str:
     return asset.read_text(encoding="utf-8").replace("__DATA__", data, 1)
 
 
+_LAUNCH_BOOT = (
+    "<script>(function(){try{var q=new URLSearchParams(location.search);var k=q.get('k');"
+    "if(!k||location.protocol!=='http:'||location.hostname!=='127.0.0.1')return;"
+    "var xhr=new XMLHttpRequest();xhr.open('POST','/api/launch',false);"
+    "xhr.setRequestHeader('Content-Type','application/json');"
+    "xhr.send(JSON.stringify({ticket:k}));if(xhr.status!==200)return;"
+    "var body=JSON.parse(xhr.responseText||'{}');if(!body||!body.token)return;"
+    "try{localStorage.removeItem('brain-serve-token');}catch(e){}"
+    "sessionStorage.setItem('brain-serve-token',JSON.stringify({tok:body.token,exp:Date.now()+12*3600*1000}));"
+    "q.delete('k');var search=q.toString();"
+    "history.replaceState(null,'',location.pathname+(search?'?'+search:'')+location.hash);"
+    "}catch(e){}})();</script>"
+)
+
+
 def render_shell_html(asset: Path = ASSET) -> str:
-    """Shell HTML sem dados do vault para a ponte (`./brain serve`): o cliente hidrata via /api/data|/api/portfolio."""
-    return asset.read_text(encoding="utf-8").replace("__DATA__", "{}", 1)
+    """Shell HTML sem dados do vault para a ponte (`./brain serve`): o cliente hidrata via /api/data|/api/portfolio.
+
+    O ticket `?k=` é trocado pelo token da sessão neste script, antes do painel ler o sessionStorage.
+    """
+    html = asset.read_text(encoding="utf-8").replace("__DATA__", "{}", 1)
+    return html.replace("<head>", "<head>" + _LAUNCH_BOOT, 1)
 
 
 def _cleanup(fresh: Path, keep: set[Path]) -> list[str]:
@@ -200,11 +219,10 @@ def ensure_bridge(brain, port: int = 8787, wait_s: float = 3.0) -> str | None:
         return live
     import os, subprocess, sys, time
     from .tui.bridge import FRAMEWORK                        # o script `brain` mora no FRAMEWORK, não na instância
-    log = brain.inst.logs / "serve.log"
-    brain.inst.logs.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "BRAIN_HOME": str(brain.inst.root)}
     try:
-        with open(log, "ab") as fh:
+        from .serve import open_serve_log
+        with open_serve_log(brain.inst.logs) as fh:
             subprocess.Popen([sys.executable, str(FRAMEWORK / "brain"), "serve", "--port", str(port)],
                              cwd=str(brain.inst.root), stdout=fh, stderr=fh, env=env,
                              stdin=subprocess.DEVNULL, start_new_session=True)
@@ -231,11 +249,10 @@ def open_onboarding(brain) -> bool:
     live = ensure_bridge(brain, wait_s=15.0)                # primeira subida pode ser lenta (máquina recém-instalada)
     if not live:
         return False
-    base, _, frag = live.partition("#")
-    tok = frag.split("=", 1)[1] if frag.startswith("t=") else ""
-    hash_ = "onboarding" + ("&t=" + tok if tok else "")     # extra.js lê t= no hash ([#&]t=…)
+    from .serve import launch_browser_url
     print("✓ abrindo a configuração guiada do Brain")
-    util.open_url(base.rstrip("/") + "/#" + hash_)
+    # ticket de um uso no lugar do token longo — extra.js lê o sessionStorage depois da troca
+    util.open_url(launch_browser_url(live, page="onboarding"))
     return True
 
 
@@ -255,11 +272,13 @@ def open_dashboard(brain, panel: str = "execucao", spawn: bool = True) -> None:
         live, focus_only, keep_route = None, False, False
     if live:
         print(f"✓ ponte CLI no ar — abrindo o painel vivo ({live.split('#')[0]})")
+        from .serve import launch_browser_url
+        target = launch_browser_url(live)
         import sys
         focused = sys.platform == "darwin" and util.focus_open_tab(
-            live, focus_only=focus_only, keep_route=keep_route and not focus_only)
+            target, focus_only=focus_only, keep_route=keep_route and not focus_only)
         if not focused:
-            util.open_url(live)
+            util.open_url(target)
         return
     path = brain.inst.fresh / "dashboard" / PANELS[panel]
     # via util.open_url (→ webbrowser.open): um só ponto de abertura, que os testes conseguem interceptar

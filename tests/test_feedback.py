@@ -129,7 +129,7 @@ class FeedbackFlowTests(unittest.TestCase):
         self._fake_env()
         orig = feedback.create_issue
         try:
-            feedback.create_issue = lambda *a, **k: {"number": 5, "url": "https://github.com/o/r/issues/5", "labels": []}
+            feedback.create_issue = lambda *a, **k: {"number": 5, "url": "https://github.com/BVLCQ/second-brain-framework/issues/5", "labels": []}
             ev = feedback.push(self.brain, "FB-0001", approval="ok")
         finally:
             feedback.create_issue = orig
@@ -146,7 +146,7 @@ class FeedbackFlowTests(unittest.TestCase):
                 feedback.push(self.brain, "FB-0001", approval="ok")
             self.assertIn("de novo", str(cm.exception))
             self.assertEqual(self.brain.state.feedbacks["FB-0001"].status, "falhou")
-            feedback.create_issue = lambda *a, **k: {"number": 9, "url": "https://github.com/x/issues/9"}
+            feedback.create_issue = lambda *a, **k: {"number": 9, "url": "https://github.com/BVLCQ/second-brain-framework/issues/9"}
             feedback.push(self.brain, "FB-0001", approval="ok")
         finally:
             feedback.create_issue = orig
@@ -190,7 +190,7 @@ class FeedbackFlowTests(unittest.TestCase):
     def test_pushed_manual(self):
         feedback.add(self.brain, "bug", "Issue criada na mão por gh")
         self.brain.record_one({"type": "feedback.pushed", "id": "FB-0001", "by": "owner",
-                               "data": {"number": 12, "url": "https://github.com/x/issues/12"}})
+                               "data": {"number": 12, "url": "https://github.com/o/r/issues/12"}})
         f = self.brain.state.feedbacks["FB-0001"]
         self.assertEqual((f.status, f.number), ("criado", 12))
         with self.assertRaises(util.BrainError):           # failed em item já criado não grava
@@ -237,7 +237,7 @@ class FeedbackFlowTests(unittest.TestCase):
     def test_sync_registra_mudanca_e_e_idempotente(self):
         feedback.add(self.brain, "sugestao", "Modo escuro", force=True)
         self.brain.record_one({"type": "feedback.pushed", "id": "FB-0001", "by": "owner",
-                               "data": {"number": 3, "url": "https://github.com/x/issues/3"}})
+                               "data": {"number": 3, "url": "https://github.com/o/r/issues/3"}})
         self._fake_env()
         orig = feedback.issue_state
         calls = []
@@ -266,7 +266,7 @@ class FeedbackFlowTests(unittest.TestCase):
     def test_sync_acusa_texto_divergente(self):
         feedback.add(self.brain, "sugestao", "Modo escuro", "Hoje só há claro", force=True)
         self.brain.record_one({"type": "feedback.pushed", "id": "FB-0001", "by": "owner",
-                               "data": {"number": 4, "url": "https://github.com/x/issues/4", "quote": "ok",
+                               "data": {"number": 4, "url": "https://github.com/o/r/issues/4", "quote": "ok",
                                         "text_sha": "x"}})
         self._fake_env()
         orig = feedback.issue_state
@@ -289,7 +289,7 @@ class FeedbackFlowTests(unittest.TestCase):
         for i, t in enumerate(("Primeira", "Segunda"), 1):
             feedback.add(self.brain, "sugestao", t)
             self.brain.record_one({"type": "feedback.pushed", "id": f"FB-000{i:04d}", "by": "owner",
-                                   "data": {"number": i, "url": f"https://github.com/x/issues/{i}"}})
+                                   "data": {"number": i, "url": f"https://github.com/o/r/issues/{i}"}})
         self._fake_env()
         orig = feedback.issue_state
         feedback.issue_state = lambda inst, repo, number: (
@@ -313,7 +313,7 @@ class FeedbackFlowTests(unittest.TestCase):
     def test_sync_issue_apagada_vira_estado_gone(self):
         feedback.add(self.brain, "sugestao", "Issue removida a mão")
         self.brain.record_one({"type": "feedback.pushed", "id": "FB-0001", "by": "owner",
-                               "data": {"number": 9, "url": "https://github.com/x/issues/9"}})
+                               "data": {"number": 9, "url": "https://github.com/BVLCQ/second-brain-framework/issues/9"}})
         self._fake_env()
         orig, calls = feedback.issue_state, []
 
@@ -451,7 +451,7 @@ class FrameworkProposalTests(unittest.TestCase):
         self._orig = feedback.create_issue
         self.calls: list = []
         feedback.create_issue = lambda inst, repo, title, body, labels: (
-            self.calls.append((repo, title, body, labels)) or {"number": 12, "url": "https://github.com/o/r/issues/12"})
+            self.calls.append((repo, title, body, labels)) or {"number": 12, "url": "https://github.com/BVLCQ/second-brain-framework/issues/12"})
 
     def tearDown(self):
         feedback.create_issue = self._orig
@@ -469,9 +469,11 @@ class FrameworkProposalTests(unittest.TestCase):
         return self.brain.record_one({"type": "proposal.opened", "by": "agent", "prov": "observado",
                                       "source": "chat", "data": data})["id"]
 
-    def _accept(self, pid):
+    def _accept(self, pid, text_sha=None):
         self.brain.record_one({"type": "proposal.accepted", "id": pid, "by": "owner", "data": {"quote": "ok"}})
-        return feedback.from_proposal(self.brain, pid)
+        prop = self.brain.state.proposals[pid]
+        sha = feedback.proposal_text_sha(prop.issue_title, prop.issue_body) if text_sha is None else text_sha
+        return feedback.from_proposal(self.brain, pid, text_sha=sha)
 
     def test_aceitar_cria_fb_e_issue_com_o_texto_publico(self):
         self._token()
@@ -568,8 +570,9 @@ class FrameworkProposalTests(unittest.TestCase):
                                    "--by", "agent", "--prov", "observado", "--source", "chat"])
             self.assertEqual(rc, 0)
             self.assertIn("vira issue", out.getvalue())
+            sha = feedback.proposal_text_sha(self.TITLE, self.BODY)
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                rc = cli_mod.main(["proposal", "accept", "PROP-0001", "--quote", "ok"])
+                rc = cli_mod.main(["proposal", "accept", "PROP-0001", "--quote", "ok", "--text-sha", sha])
             self.assertEqual(rc, 0)
             self.assertIn("FB-0001 (criado)", out.getvalue())
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

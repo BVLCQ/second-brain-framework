@@ -22,11 +22,17 @@ def add(brain: Brain, text: str, options: list[str] | None = None, context: list
         run: str = "", by: str = "agent", prov: str = "observado", source: str = "", date: str | None = None) -> tuple[dict | None, str, bool]:
     """Grava a pergunta, ou devolve a que já está aberta com o mesmo texto e contexto. → (evento, id, criada?)"""
     context = [ids.normalize(c) for c in (context or [])]
+    options = list(options or [])
+    # O agente (BRAIN_AGENT/noturno) não planta allow: nem a opção "liberar sempre":
+    # a TUI cria a pergunta de permissão sem essas flags, a partir da negação real (#221).
+    if util.is_agent() or util.is_nightly():
+        context = [c for c in context if not str(c).startswith("allow:")]
+        options = [o for o in options if o != "liberar sempre"]
     dup = find_open(brain, text, context)
     if dup is not None:
         return None, dup.id, False
     ev = brain.record_one({"type": "question.asked", "by": by, "prov": prov, "source": source or "chat", "date": date,
-                           "data": {"text": text, "options": options or [], "context": context, "kind": kind, "run": run}})
+                           "data": {"text": text, "options": options, "context": context, "kind": kind, "run": run}})
     return ev, ev["id"], True
 
 
@@ -69,6 +75,9 @@ def cmd_ask(args, b: Brain) -> None:
         ev = b.record_one(_common({"type": "question.applied", "id": args.id, "data": {"how": args.how}}, args))
         _out(args, ev, "✓ " + line(b.state.questions[args.id]))
     elif c == "drop":
+        gates.require_owner_present("ask drop")
+        if not getattr(args, "by", None):
+            args.by = "agent" if (util.is_agent() or util.is_nightly()) else "owner"
         _need(b, args.id)
         ev = b.record_one(_common({"type": "question.dropped", "id": args.id, "data": {"reason": args.reason}}, args))
         _out(args, ev, "✓ " + line(b.state.questions[args.id]))
@@ -103,7 +112,7 @@ def add_parsers(sub) -> None:
     x.add_argument("id")
     x.add_argument("--reason", required=True)
     _fact_opts(x)
-    x.set_defaults(by="owner")
+    x.set_defaults(by=None)          # o dono presente vira owner; o agente não herda by=owner (#224)
     x = s.add_parser("list")
     g = x.add_mutually_exclusive_group()
     g.add_argument("--open", action="store_true", help="só as abertas")

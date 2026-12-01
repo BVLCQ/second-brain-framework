@@ -53,7 +53,8 @@ class FocusOpenTabTest(unittest.TestCase):
             self.assertTrue(util.focus_open_tab(LIVE))
         osa = next(c for c in calls if c[0].endswith("osascript"))
         self.assertEqual(osa[-2], "http://127.0.0.1:8787/")
-        self.assertRegex(osa[-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+#t=novo-token$")
+        self.assertRegex(osa[-1], r"^http://127\.0\.0\.1:8787/\?n=[0-9a-f]+$")
+        self.assertFalse(any("t=" in str(part) or "novo-token" in str(part) for part in osa))
         self.assertIn('tell application "Safari"', osa[2])
 
     def test_no_tab_found_falls_back(self):

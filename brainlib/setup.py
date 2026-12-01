@@ -1746,11 +1746,11 @@ def _run_portas(brain, ui) -> None:
     if ui.confirm("Porta feedback (sugestões e bugs do cérebro viram issues no GitHub do framework)?", False):
         repo = brain.inst.cfg["feedback"]["repo"]
         if not env.get("GITHUB_TOKEN"):
-            ui.say(f"  Crie um token em https://github.com/settings/personal-access-tokens/new (fine-grained):\n"
+            ui.say(f"  Crie um token fine-grained em https://github.com/settings/personal-access-tokens/new:\n"
                    f"   · Resource owner: o dono de {repo} · Repository access: só {repo}\n"
-                   f"   · Permissions › Issues: Read and write (Metadata: Read vem junto) · validade a gosto\n"
-                   f"   Sem ser colaborador do repo, o fine-grained não escreve em repo público: use um token clássico\n"
-                   f"   com o escopo public_repo. O valor vai só para config/.env — nunca para o chat.")
+                   f"   · Permissions › Issues: Read and write (Metadata: Read vem junto) · validade 90 dias\n"
+                   f"   Um token clássico com public_repo pode escrever código em todo repositório público\n"
+                   f"   em que a conta pode dar push. O valor vai só para config/.env — nunca para o chat.")
         token = env.get("GITHUB_TOKEN") or ui.secret("GITHUB_TOKEN")
         if token:
             if not github_token_ok(token):

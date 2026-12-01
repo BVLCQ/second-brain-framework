@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YpE9b+Hq631+pEu701nhLWTWEVghMRHGgjuumTGJmdw='; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'">
 <title>Brain — configuração guiada</title>
 <link rel="icon" href="/brain-mark.svg" type="image/svg+xml">
 <style>
@@ -1238,8 +1238,13 @@ V.chaves = () => {
       <h2>Sugestões e bugs do Brain ${k.GITHUB_TOKEN.set ? '<span class="pill ok" style="margin-left:6px">configurado</span>' : ""}</h2>
       <p class="sub">Com um token do GitHub, as sugestões que você mandar pelo Brain viram issues públicas no repositório do projeto.</p>
       <ol class="howto" style="margin:4px 0 12px;padding-left:20px;color:var(--muted)">
+<<<<<<< HEAD
         <li>O caminho recomendado é um token <b>fine-grained</b> só no repositório do framework, com <b>Issues: Read and write</b> e validade de <b>90 dias</b>: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">criar token fine-grained</a>.</li>
         <li>Quem não colabora pode abrir a issue no navegador, sem guardar token. O token clássico com escopo <b>public_repo</b> e validade de 90 dias é o recurso extra (<a href="https://github.com/settings/tokens/new?scopes=public_repo&description=Brain%20sugestoes" target="_blank" rel="noopener">criar token clássico</a>): ele pode escrever código em todos os repositórios públicos em que a conta pode enviar alterações.</li>
+=======
+        <li>Crie um token <b>fine-grained</b> só para o repositório do framework, com permissão <b>Issues: Read and write</b> e validade de <b>90 dias</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Abrir a página de token fine-grained</a>.</li>
+        <li>Um token clássico com escopo <b>public_repo</b> pode escrever código em todo repositório público em que a conta consegue dar push. O Brain só publica issues neste repositório; se usar o clássico, escolha uma validade de 90 dias.</li>
+>>>>>>> origin/main
         <li>Role até o fim e clique em <b>Generate token</b>; depois cole o valor abaixo.</li>
       </ol>
       <label class="f" style="margin:0"><span>Token do GitHub (GITHUB_TOKEN)</span><input type="password" id="gh" placeholder="${k.GITHUB_TOKEN.set ? "deixe vazio para manter o atual" : "ghp_… (clássico, escopo public_repo)"}" autocomplete="off"></label>

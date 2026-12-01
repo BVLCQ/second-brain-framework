@@ -538,7 +538,6 @@ class BridgeSessionShellSecurityTests(unittest.TestCase):
                 csp = hdrs.get("Content-Security-Policy") or ""
                 for directive in (
                     "default-src 'none'",
-                    "script-src 'unsafe-inline'",
                     "style-src 'unsafe-inline'",
                     "connect-src 'self'",
                     "base-uri 'none'",
@@ -546,6 +545,9 @@ class BridgeSessionShellSecurityTests(unittest.TestCase):
                     "frame-ancestors 'none'",
                 ):
                     self.assertIn(directive, csp)
+                src = next((part.strip() for part in csp.split(";") if part.strip().startswith("script-src ")), "")
+                self.assertIn("sha256-", src)
+                self.assertNotIn("unsafe-inline", src)
 
         for path in (DASH_HTML, PF_HTML, OB_HTML):
             with self.subTest(asset=path.name):
@@ -555,13 +557,17 @@ class BridgeSessionShellSecurityTests(unittest.TestCase):
                 meta_csp = m.group(1)
                 for directive in (
                     "default-src 'none'",
-                    "script-src 'unsafe-inline'",
                     "style-src 'unsafe-inline'",
                     "connect-src 'self'",
                     "base-uri 'none'",
                     "form-action 'none'",
                 ):
                     self.assertIn(directive, meta_csp)
+                src = next((part.strip() for part in meta_csp.split(";") if part.strip().startswith("script-src ")), "")
+                self.assertIn("sha256-", src)
+                self.assertNotIn("unsafe-inline", src)
+                from brainlib.panelcsp import executable_script, script_hash
+                self.assertIn(script_hash(executable_script(html)), src)
                 self.assertNotIn("frame-ancestors", meta_csp)
                 self.assertNotIn('localStorage.setItem("brain-serve-token"', html)
                 self.assertIn("sessionStorage", html)

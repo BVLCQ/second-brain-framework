@@ -257,6 +257,45 @@ function storeToken(tok){
   try { localStorage.removeItem(TOK_KEY); } catch (e) {}
   try { sessionStorage.setItem(TOK_KEY, JSON.stringify({tok: tok, exp: Date.now() + TOK_TTL_MS})); } catch (e) {}
 }
+function redeemLaunchTicket(){
+  // ?k= ou #k= é um convite de um uso. A página troca por /api/launch e tira da URL.
+  if (!SERVE) return null;
+  let ticket = null;
+  const kept = [];
+  const rawHash = location.hash || "";
+  const parts = rawHash.startsWith("#") ? rawHash.slice(1).split("&") : [];
+  for (const part of parts) {
+    if (ticket === null && part.startsWith("k=")) {
+      const val = part.slice(2);
+      if (val) {
+        try { ticket = decodeURIComponent(val); } catch (err) { ticket = val; }
+      }
+    } else if (part !== "") kept.push(part);
+  }
+  try {
+    const q = new URLSearchParams(location.search || "");
+    if (!ticket && q.get("k")) ticket = q.get("k");
+    q.delete("k");
+    const rest = q.toString();
+    const nextHash = kept.length ? "#" + kept.join("&") : "";
+    if (ticket) history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + nextHash);
+  } catch (err) {}
+  if (!ticket) return null;
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/launch", false);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.send(JSON.stringify({ticket: ticket}));
+    if (xhr.status === 200) {
+      const data = JSON.parse(xhr.responseText);
+      if (data && typeof data.token === "string" && data.token) {
+        storeToken(data.token);
+        return data.token;
+      }
+    }
+  } catch (err) {}
+  return null;
+}
 function consumeBootToken(){
   if (!SERVE || tokConsumed) return null;
   tokConsumed = true;
@@ -283,7 +322,7 @@ function consumeBootToken(){
 }
 let TOK = null;
 if (SERVE) {
-  TOK = consumeBootToken() || readStoredToken();
+  TOK = redeemLaunchTicket() || consumeBootToken() || readStoredToken();
 }
 // #t= só entra no boot (consumeBootToken). Se ainda aparecer t= no fragmento em hashchange, remove sem guardar nem recarregar.
 if (SERVE) window.addEventListener("hashchange", () => {
@@ -293,7 +332,7 @@ if (SERVE) window.addEventListener("hashchange", () => {
   let hasTok = false;
   const kept = [];
   for (const p of parts) {
-    if (p.startsWith("t=")) hasTok = true;
+    if (p.startsWith("t=") || p.startsWith("k=")) hasTok = true;
     else if (p !== "") kept.push(p);
   }
   if (!hasTok) return;
@@ -378,8 +417,13 @@ function commands(){
   MD.outbox.filter(m0 => m0.status === "rascunho").forEach(m0 => out.push({label: "Aprovar mensagem " + m0.id + " para " + m0.to_name,
     act: () => approveMsgForm(m0)}));
   MD.proposals.forEach(p => {
-    out.push({label: "Aceitar proposta " + p.id + " · " + p.summary.slice(0, 60) + "…",
-      cmd: 'brain proposal accept ' + p.id + ' --quote "ok"', mut: m => { m.proposals = m.proposals.filter(x => x.id !== p.id); }});
+    if (p.kind === "framework") {
+      out.push({label: "Aceitar proposta " + p.id + " · " + (p.issue_title || p.summary || "").slice(0, 60),
+        act: () => propQuote(p.id, true)});
+    } else {
+      out.push({label: "Aceitar proposta " + p.id + " · " + p.summary.slice(0, 60) + "…",
+        cmd: 'brain proposal accept ' + p.id + ' --quote "ok"', mut: m => { m.proposals = m.proposals.filter(x => x.id !== p.id); }});
+    }
     out.push({label: "Rejeitar proposta " + p.id,
       cmd: 'brain proposal reject ' + p.id + ' --quote "não"', mut: m => { m.proposals = m.proposals.filter(x => x.id !== p.id); }});
   });
@@ -686,7 +730,7 @@ function askAnswer(id, text){                          // botão de opção: a m
 }
 function propQuote(id, accept){
   const p = (window.BRAIN.M.proposals || []).find(x => x.id === id) || {id: id};
-  if (accept) openForm("proposal.accept", {id: id, summary: p.summary || "", kind: p.kind || "", target: p.target || "", into: p.into || ""});
+  if (accept) openForm("proposal.accept", {id: id, summary: p.summary || "", kind: p.kind || "", target: p.target || "", into: p.into || "", issue_title: p.issue_title || "", issue_body: p.issue_body || "", text_sha: p.text_sha || ""});
   else openForm("proposal.reject", {id: id, summary: p.summary || ""});
 }
 function wireAskPage(){

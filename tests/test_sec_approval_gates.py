@@ -188,7 +188,7 @@ class ApprovalGatesTests(unittest.TestCase):
 
         def fake_create(inst, repo, title, b, labels):
             called.append(title)
-            return {"number": 10 + len(called), "url": f"https://github.com/o/r/issues/{10 + len(called)}"}
+            return {"number": 10 + len(called), "url": f"https://github.com/BVLCQ/second-brain-framework/issues/{10 + len(called)}"}
 
         with mock.patch.object(feedback, "create_issue", side_effect=fake_create):
             out = io.StringIO()
@@ -249,7 +249,7 @@ class ApprovalGatesTests(unittest.TestCase):
         (self.brain.inst.config_dir / ".env").write_text("GITHUB_TOKEN=" + "ghp_" + "demo_token\n", encoding="utf-8")
         fb = feedback.add(self.brain, "sugestao", "Titulo")
         self.brain.record_one({"type": "feedback.pushed", "id": fb["id"], "by": "owner",
-                               "data": {"number": 7, "url": "https://github.com/o/r/issues/7"}})
+                               "data": {"number": 7, "url": "https://github.com/BVLCQ/second-brain-framework/issues/7"}})
 
         with mock.patch("urllib.request.urlopen", side_effect=AssertionError("sem rede")):
             for bad in ("", "x", "sim"):

@@ -1691,8 +1691,11 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
             elif r.kind in ("atualizar-acao", "outro"):
                 self.log_line("Proposta aceita. Aplique a mudança na ação com e (editar), se for o caso.", "yellow")
 
+        from .. import feedback as feedback_mod
+        sha = feedback_mod.proposal_text_sha(r.issue_title or "", r.issue_body or "") if r.kind == "framework" else ""
         self.open_form("proposal.accept", {"id": r.id, "summary": r.summary, "kind": r.kind, "target": r.target or "",
-                                           "into": r.into or ""}, after=after)
+                                           "into": r.into or "", "issue_title": r.issue_title or "",
+                                           "issue_body": r.issue_body or "", "text_sha": sha}, after=after)
 
     def f_reject(self) -> None:
         r = self.cur().data

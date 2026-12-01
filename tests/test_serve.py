@@ -267,6 +267,10 @@ class ServeTests(unittest.TestCase):
         patcher = mock.patch.object(_r.webbrowser, "open", lambda url: opened.update(url=url) or True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        from brainlib import util as _util
+        focus = mock.patch.object(_util, "focus_open_tab", return_value=False)
+        focus.start()
+        self.addCleanup(focus.stop)
         with tempfile.TemporaryDirectory() as td:
             import argparse, contextlib, io as _io
             with contextlib.redirect_stdout(_io.StringIO()):
@@ -275,10 +279,12 @@ class ServeTests(unittest.TestCase):
             # sem ponte (spawn=False: teste não sobe daemon): abre file:// e avisa
             _r.open_dashboard(_BrainAt(Path(td) / "d2"), spawn=False)
             self.assertEqual(opened.get("url", "file://").startswith("file://"), True)
-            # com ponte (a nossa, de classe): abre a URL viva com o token
+            # com ponte (a nossa, de classe): abre a URL viva com ticket, sem o token longo
             _r.open_dashboard(_BrainAt(self.inst.root))
             self.assertTrue(opened["url"].startswith("http://127.0.0.1:"))
-            self.assertIn("#t=", opened["url"])
+            self.assertNotIn("#t=", opened["url"])
+            self.assertNotIn(self.token, opened["url"])
+            self.assertIn("k=", opened["url"])
 
     # ── noturno ──────────────────────────────────────────────────────────
     def test_noturno_nao_serve(self):

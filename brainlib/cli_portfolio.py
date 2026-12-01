@@ -46,8 +46,23 @@ def _jsonable(o):
 
 
 # ── área ────────────────────────────────────────────────────────────────────
+
+def _coerce_by(args, owner_default: str = "owner") -> None:
+    """Sem --by explícito, processo de agente não herda o padrão `owner` (#224)."""
+    if getattr(args, "by", None):
+        return
+    if util.is_agent() or util.is_nightly():
+        args.by = "agent"
+        if not getattr(args, "prov", None):
+            args.prov = "observado"
+        return
+    args.by = owner_default
+
+
 def cmd_area(args, b: Brain) -> None:
     st = b.state
+    if args.acmd in ("add", "update"):
+        _coerce_by(args)
     if args.acmd == "add":
         ev = b.record_one(_common({"type": "area.added", "id": args.slug, "data": {
             "name": args.name or args.slug, "aliases": util.split_csv(args.alias), "note": args.note}}, args))
@@ -194,6 +209,7 @@ def cmd_opportunity(args, b: Brain) -> None:
         _out(args, ev, "✓ " + _opp_line(b, b.state.opportunities[args.id]))
     elif c == "status":
         _need_opp(b, args.id)
+        _coerce_by(args)
         ev = b.record_one(_common({"type": "opportunity.status", "id": args.id, "data": {
             "status": args.status, "reason": args.reason}}, args))
         _out(args, ev, "✓ " + _opp_line(b, b.state.opportunities[args.id]))
@@ -204,7 +220,12 @@ def cmd_opportunity(args, b: Brain) -> None:
         print(ice_rubric.as_markdown() if args.md else ice_rubric.as_text(), end="")
     elif c == "score":
         _need_opp(b, args.id)
-        args.by = args.by or ("agent" if args.suggest else "owner")
+        if not args.by:
+            args.by = "agent" if (args.suggest or util.is_agent() or util.is_nightly()) else "owner"
+        if args.by == "agent" and (util.is_agent() or util.is_nightly()):
+            args.suggest = True                     # o agente não confirma ICE; fica sugestão
+            if not getattr(args, "prov", None):
+                args.prov = "observado"
         data = {"impact": args.impact, "confidence": args.confidence, "ease": args.ease}
         if args.suggest:
             data.update(ice_suggested=True, reason=args.reason)
@@ -388,7 +409,7 @@ def cmd_doc(args, b: Brain) -> None:
 
 # ── parser ──────────────────────────────────────────────────────────────────
 def _owner_default(x: argparse.ArgumentParser) -> None:
-    x.set_defaults(by="owner")
+    x.set_defaults(by=None)          # preenchido em _coerce_by: owner no processo do dono, agent no do agente
 
 
 def add_parsers(sub) -> None:
