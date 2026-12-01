@@ -1626,6 +1626,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fix", action="store_true", help="corrige achados seguros (dry-run por padrão; --apply executa)")
     p.add_argument("--dry-run", action="store_true", help="com --fix, mostra o diff sem alterar nada (padrão)")
     p.add_argument("--apply", action="store_true", help="com --fix, aplica as auto-correções seguras")
+    p.add_argument("--kind", choices=["orphan_bridge_pid", "fts_stale", "views_stale", "memory_unsynced"],
+                   help="com --fix --apply, só essa correção da allowlist")
     p.set_defaults(fn=cmd_doctor)
 
     p = sub.add_parser("memory", help="camada de memória (Hindsight), alimentada pelo vault")

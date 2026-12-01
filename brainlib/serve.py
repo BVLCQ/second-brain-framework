@@ -176,8 +176,19 @@ def _parse_rule_args(
     return pos
 
 
+_DOCTOR_KINDS = {"orphan_bridge_pid", "fts_stale", "views_stale", "memory_unsynced"}
+
+
 def _rule_doctor(args: list[str]) -> bool:
-    return args == ["doctor"] or set(args[1:]) <= {"--online", "--json"}
+    if args == ["doctor"] or set(args[1:]) <= {"--online", "--json"}:
+        return True
+    # Só a allowlist que o doctor já sabe aplicar. Sem --kind, aplica todas.
+    if "--fix" not in args or "--apply" not in args or "--dry-run" in args:
+        return False
+    rest = [a for a in args[1:] if a not in {"--fix", "--apply", "--json"}]
+    if not rest:
+        return True
+    return len(rest) == 2 and rest[0] == "--kind" and rest[1] in _DOCTOR_KINDS
 
 
 def _rule_render(args: list[str]) -> bool:

@@ -656,7 +656,8 @@ function homeNeeds(){
     evidence: p.target ? "Alvo " + p.target : "",
     ifYes: PROP_IF[p.kind] || "Se aceitar, a proposta é aplicada.",
     text: "",
-    acts: '<a class="feed-act" href="#ask" data-need="prop-yes" data-id="' + esc(p.id) + '">decidir</a>' +
+    acts: '<a class="feed-act" href="#ask">decidir</a>' +
+      '<button type="button" class="btn tiny primary" data-need="prop-yes" data-id="' + esc(p.id) + '">aceitar</button>' +
       '<button type="button" class="btn tiny" data-need="prop-no" data-id="' + esc(p.id) + '">rejeitar</button>',
   }));
   if (M.focus && M.focus.status === "proposto") items.push({
@@ -1166,7 +1167,7 @@ function healthAction(c){
   }
   const title = c.title || "";
   if (title === "views" || title === "índice") return {label: "Atualizar as telas", mode: "render"};
-  if (title === "noturno") return {label: "Agendar a rotina", mode: "schedule"};
+  if (title === "noturno") return {label: "Abrir a rotina", mode: "page", page: "cfg/rotina"};
   const pages = [
     [/^memória/, "Abrir Memória", "cfg/memoria"],
     [/^runner$/, "Abrir o agente", "cfg/agente"],

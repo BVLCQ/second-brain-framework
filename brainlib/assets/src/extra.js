@@ -165,9 +165,15 @@ function actLineText(a){
 function actPaint(){
   const list = document.getElementById("actlist");
   if (!list) return;
+  const liveIds = {};
+  ACT.forEach(a => { if (a.target) liveIds[String(a.target).toUpperCase()] = 1; });
   const ledger = ((window.BRAIN && window.BRAIN.M && window.BRAIN.M.activity) || []).filter(r => {
     const t = actSafe(r && r.text);
-    return t && !/^brain\b/i.test(t) && t.indexOf("--") < 0 && !ACT.some(a => actLineText(a) === t);
+    if (!t || /^brain\b/i.test(t) || t.indexOf("--") >= 0) return false;
+    const tid = String(r.target || "").toUpperCase();
+    const fromId = String(r.id || "").split(":").pop().toUpperCase();
+    if ((tid && liveIds[tid]) || (fromId && liveIds[fromId])) return false;
+    return !ACT.some(a => actLineText(a) === t);
   });
   if (!ACT.length && !ledger.length) {
     list.innerHTML = '<p class="act-empty">Nada ainda. O que você, o agente ou a rotina diária fizerem aparece aqui.</p>';
@@ -495,25 +501,30 @@ document.addEventListener("click", async (ev) => {
     if (!j.ok) agentToast("arquivo", rel, j.error || "recusado");
   } catch (e) { agentToast("arquivo", rel, "ponte fora do ar"); }
 });
+function actEntity(cmd){
+  const m = String(cmd || "").match(/\b((?:TASK|DEC|WIN|PROP|MSG|PUB|FOCUS|PROC|OPP|ASK|FB)-\d{2,5}|(?:PROJ|GOAL)-\d{1,3}(?:\.\d{1,3})?)\b/i);
+  return m ? m[1].toUpperCase() : "";
+}
 async function serveRun(cmd, onResp){
   const text = actDescribe(cmd);
+  const target = actEntity(cmd);
   let j;
   try {
     j = await api("/api/cmd", {method: "POST", headers: {"Content-Type": "application/json"},
                               body: JSON.stringify({cmd: cmd})});
   } catch (e) {
-    actPush({text: text, ok: false, cause: "A ponte local não respondeu.", next: {label: "Tentar de novo", cmd: cmd}});
+    actPush({text: text, ok: false, target: target, cause: "A ponte local não respondeu.", next: {label: "Tentar de novo", cmd: cmd}});
     if (onResp) onResp(null);
     return false;
   }
   if (onResp) onResp(j);
   conLine(cmd); (j.out || []).forEach(l => conLine(l)); if (j.err) conLine(j.err.split("\n")[0]); if (j.error) conLine(j.error); const detail = [cmd].concat(j.out || [], j.err ? [j.err.split("\n")[0]] : [], j.error ? [j.error] : []).filter(Boolean).join("\n");
   if (!j.ok) {
-    actPush({text: text, ok: false, cause: "Não foi possível concluir.", next: {label: "Tentar de novo", cmd: cmd}, detail: detail});
+    actPush({text: text, ok: false, target: target, cause: "Não foi possível concluir.", next: {label: "Tentar de novo", cmd: cmd}, detail: detail});
     toast("Não consegui concluir. A atividade explica o que houve.");
     return false;
   }
-  actPush({text: text, ok: true, detail: detail});
+  actPush({text: text, ok: true, target: target, detail: detail});
   try {
     const d = await api("/api/data");
     if (window.BRAIN && window.BRAIN.refresh) window.BRAIN.refresh(d.model);
@@ -1856,9 +1867,9 @@ window.afterRoute = function(view){
         const mode = btn.getAttribute("data-hmode");
         const page = btn.getAttribute("data-hpage") || "";
         const kind = (c && c.fix && c.fix.kind) || btn.getAttribute("data-hkind") || "";
-        if (kind === "memory_unsynced") location.hash = "#cfg/memoria";
-        else if (kind === "views_stale" || kind === "fts_stale" || kind === "orphan_bridge_pid" || mode === "render" || mode === "kind")
-          healthRepair({kind: kind || ((c && c.title === "índice") ? "fts_stale" : "views_stale")}, "Atualizei as telas.");
+        if (kind === "memory_unsynced" || kind === "views_stale" || kind === "fts_stale" || kind === "orphan_bridge_pid" || mode === "render" || mode === "kind")
+          healthRepair({kind: kind || ((c && c.title === "índice") ? "fts_stale" : "views_stale")},
+            kind === "fts_stale" ? "Reindexei a busca" : kind === "memory_unsynced" ? "Sincronizei a memória" : kind === "orphan_bridge_pid" ? "Limpei a sessão antiga" : "Atualizei as telas.");
         else if (mode === "fix" && c && c.fix) healthFix(c.fix);
         else if (mode === "schedule") scheduleNightly();
         else if (page === "update") { const vb = document.getElementById("verbadge"); if (vb) vb.click(); }
@@ -2690,16 +2701,22 @@ async function scheduleNightly(){
     toast("Não consegui agendar a rotina diária.");
   }
 }
+function healthCmd(body){
+  const kind = (body && body.kind) || "";
+  const known = {fts_stale: 1, views_stale: 1, memory_unsynced: 1, orphan_bridge_pid: 1};
+  const cmd = ["brain", "doctor"];
+  if (body && body.action === "recheck") return cmd.concat(["--online"]).join(" ");
+  if (known[kind]) return cmd.concat(["--fix", "--apply", "--kind", kind]).join(" ");
+  if (!kind) return cmd.concat(["--fix", "--apply"]).join(" ");
+  return "";
+}
 async function healthRepair(body, okText){
   body = body || {};
-  const label = body.action === "recheck" ? "Ver saúde" : body.action === "schedule" ? "Agendar a rotina" : "Reparar";
-  if (body.action === "recheck") { runCommand(["brain", "doctor", "--online"].join(" ")); return; }
   if (body.action === "schedule") { scheduleNightly(); return; }
-  const kind = body.kind || "";
-  if (kind === "memory_unsynced") { location.hash = "#cfg/memoria"; return; }
-  if (kind === "orphan_bridge_pid") {
-    actPush({text: label, ok: false, cause: "Reabra o aplicativo Brain para limpar a sessão antiga."});
-    toast("Reabra o aplicativo Brain.");
+  const cmd = healthCmd(body);
+  const label = body.action === "recheck" ? "Ver saúde" : "Reparar";
+  if (!cmd) {
+    actPush({text: label, ok: false, cause: "Esse aviso não tem reparo automático."});
     return;
   }
   if (!LIVE) {
@@ -2707,11 +2724,7 @@ async function healthRepair(body, okText){
     toast("Abra o aplicativo Brain para continuar.");
     return;
   }
-  runCommand("brain render");
-  if (!kind) {
-    const rows = (window.BRAIN && window.BRAIN.M && window.BRAIN.M.health) || [];
-    if (rows.some(function(c){ return c.fix && c.fix.sys; })) scheduleNightly();
-  }
+  runCommand(cmd);
 }
 function healthFix(fix){
   if (!fix) return;
@@ -3358,6 +3371,7 @@ async function handleInboxDrop(mode, entries, fallbackFiles, rejected){
     const emptyMsg = "Nenhum arquivo válido para enviar à inbox" +
       (rejected.length ? " (ignorados: " + rejected.join(", ") + ")" : "") + ".";
     conLine('<span class="dim">' + esc(emptyMsg) + "</span>");
+    actPush({text: "Não enviei nada para a inbox", ok: false, cause: emptyMsg});
     toast(emptyMsg, 4000);
     return;
   }
@@ -3413,6 +3427,12 @@ async function handleInboxDrop(mode, entries, fallbackFiles, rejected){
     (rejected.length ? " · ignorados: " + rejected.join(", ") : "") +
     (failed.length ? " · falhas: " + failed.join(", ") : "");
   conLine('<span class="' + (uploaded.length ? "ok" : "late") + '">' + esc(summary) + "</span>");
+  actPush({
+    text: uploaded.length ? ("Enviei " + uploaded.length + " arquivo(s) para a inbox") : "Não consegui enviar para a inbox",
+    ok: !!uploaded.length && !failed.length,
+    cause: failed.length ? (failed.length + " arquivo(s) não entrou") : "",
+    detail: summary,
+  });
   if (searchIncomplete)
     conLine('<span class="dim">busca no disco incompleta (muitos arquivos) — conferia e apagava só o que achou</span>');
   if (mode === "move" && stillFallback.length && uploaded.length) {

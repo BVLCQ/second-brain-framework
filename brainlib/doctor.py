@@ -1162,15 +1162,20 @@ def cli(args, brain) -> None:
             raise SystemExit(1)
         return
 
+    if util.is_agent() or util.is_nightly():
+        raise util.BrainError("só o dono aplica correção da saúde", code=4)
+    kind = getattr(args, "kind", None)
+    plan = plan_fix(brain)
+    if kind:
+        plan = {**plan, "actions": [a for a in plan.get("actions", []) if a.get("kind") == kind]}
     if not apply:
-        plan = plan_fix(brain)
         if args.json:
             print(json.dumps(plan, ensure_ascii=False, indent=2))
         else:
             print(format_fix_diff(plan))
         return
 
-    res = apply_fix(brain)
+    res = apply_fix(brain, plan)
     post = checks(brain, online=False, probe_agent=False)
     remaining_errors = sum(1 for c in post if c["level"] == "error")
     if args.json:
