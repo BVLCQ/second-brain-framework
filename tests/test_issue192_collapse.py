@@ -133,7 +133,7 @@ class PanelCollapseTest(_Fixture):
         vm = render.view_model(self.b)
         script = """
 const fs = require("fs");
-const model = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const model = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const dummyEl = {innerHTML: "", textContent: "", dataset: {}, classList: {toggle(){}, add(){}, remove(){}, contains: () => false}, addEventListener(){}};
 global.document = {getElementById: id => id === "data" ? {textContent: JSON.stringify(model)} : dummyEl, querySelector: () => dummyEl,
   querySelectorAll: () => [], addEventListener(){}, documentElement: {dataset: {}}};
