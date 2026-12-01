@@ -64,6 +64,28 @@ class LeakNormalizeTests(unittest.TestCase):
         self.assertTrue(any(k == "caminho da máquina" for k, _ in sujo))
 
 
+    def test_parte_de_nome_ja_listada_casa_com_piso_3(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        inst_root = Path(td.name) / "inst"
+        (inst_root / "config").mkdir(parents=True)
+        for sub in ("PLANNING", "RAW/inbox", "PROCESSED", "FRESH"):
+            (inst_root / "vault" / sub).mkdir(parents=True)
+        (inst_root / "config" / "brain.toml").write_text('[owner]\nid = "eu"\nname = "Dona"\n', encoding="utf-8")
+        (inst_root / "vault" / "PLANNING" / "goals.md").write_text("# PLANNING\n", encoding="utf-8")
+        from brainlib.core import Brain
+        b = Brain(config.load(inst_root))
+        b.record_one({"type": "person.added", "id": "eu", "by": "owner", "data": {"name": "Dona", "relation": "dono"}})
+        b.record_one({"type": "person.added", "id": "ana-costa", "by": "owner",
+                      "data": {"name": "Ana Costa", "relation": "colega"}})
+        terms = dict(upstream._leak_terms(b.inst))
+        self.assertEqual(terms.get("ana"), "pessoa")
+        self.assertEqual(terms.get("costa"), "pessoa")
+        self.assertNotIn("demo", terms)
+        rx = upstream._term_regex("Ana", "pessoa")
+        self.assertTrue(upstream._scan_line("a Ana pediu farinha", [("pessoa", rx)], ""))
+
+
 class HookFailClosedTests(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()

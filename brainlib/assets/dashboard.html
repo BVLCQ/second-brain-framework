@@ -8279,6 +8279,7 @@ V.ask = (q) => {
   h += panel("Propostas abertas · " + M.proposals.length, M.proposals.length ? M.proposals.map(pr =>
     '<div class="card" style="margin:0 0 10px"><header><span class="ids">' + idc(pr.id) + "</span>" + chip("atencao", pr.kind) + "</header>" +
     '<h3 class="card-title">' + esc(pr.summary) + "</h3>" +
+    (pr.kind === "framework" ? '<div class="msg" style="white-space:pre-wrap"><b>' + esc(pr.issue_title || "") + "</b>\n" + esc(pr.issue_body || "") + (pr.text_sha ? "\n<span class=\"muted small\">hash " + esc(pr.text_sha) + "</span>" : "") + "</div>" : "") +
     '<p class="muted small">' + (pr.target ? "alvo " + esc(pr.target) + " · " : "") + (pr.into ? "em " + esc(pr.into) + " · " : "") +
     "evidência: " + (pr.evidence ? pathLink(pr.evidence) : "—") + "</p>" +
     '<div class="ask-opts"><button class="btn primary" data-acc>aceitar (gate)</button><button class="btn" data-rej>rejeitar</button></div></div>').join("")

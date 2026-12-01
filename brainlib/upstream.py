@@ -628,6 +628,28 @@ def _print_update(res: dict) -> None:
 
 
 # ── brain upstream ──────────────────────────────────────────────────────────
+_NAME_PART_FLOOR = 3
+_NAME_STOP = frozenset({
+    "da", "de", "do", "das", "dos", "e", "di", "du", "del", "della",
+    "van", "von", "the", "and", "of", "y", "la", "le", "el", "demo",
+})
+
+
+def _add_person_parts(terms: dict[str, str], name: str) -> None:
+    """Partes de um nome que já passou de MIN_TERM. O piso da parte é 3 ("Ana" em "Ana Costa").
+    "demo" fica de fora: como parte, casaria dentro de qualquer identidade `*-demo`."""
+    raw = (name or "").strip()
+    if len(raw) < MIN_TERM:
+        return
+    parts = raw.split()
+    if len(parts) < 2:
+        return
+    for part in parts:
+        token = part.strip(".,;:()[]")
+        if len(token) >= _NAME_PART_FLOOR and token.casefold() not in _NAME_STOP:
+            terms.setdefault(token.lower(), "pessoa")
+
+
 def _leak_terms(inst: config.Instance, demo: set[str] | None = None) -> list[tuple[str, str]]:
     """Termos pessoais desta instância que não podem aparecer no repo público.
 
@@ -668,6 +690,7 @@ def _leak_terms(inst: config.Instance, demo: set[str] | None = None) -> list[tup
         for p in people:
             for n in p.names():
                 add("pessoa", n)
+                _add_person_parts(terms, n)
             if getattr(p, "demo", False) and demo is not None:
                 for n in p.names():
                     if n and str(n).strip():
