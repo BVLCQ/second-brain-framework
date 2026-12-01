@@ -879,14 +879,16 @@ permissão negada) vira uma pergunta `ASK-####` no ledger, não uma linha que ro
 motivo, `R` retoma o agente na mesma sessão com as respostas (`claude -p --resume`). Ao responder a última pergunta de uma rodada, a TUI
 oferece retomar na hora; se não der (sessão expirada, outro agente), as respostas ficam na fila e o **passo 0** do próximo `/dump` ou
 `/update` as aplica. Quando uma rodada deixa algo para você, o log mostra "⚠ o agente deixou … · r resposta livre": `r` continua a
-conversa com um texto seu (sem sessão, vira nota para o próximo `/update`). Ferramenta nativa nunca pede permissão: o agente
-headless já roda com `Bash` inteiro (qualquer comando), Read, Edit, Write, Glob, Grep, NotebookEdit, WebFetch, WebSearch e Task
-liberados. Permissão negada de MCP vira uma pergunta com o comando exato;
+conversa com um texto seu (sem sessão, vira nota para o próximo `/update`). O agente headless (noturno e ações ⚡) só lê (`Read`, `Grep`, `Glob`) e roda `./brain`, em modo que não
+aprova edição sozinho e sem herdar o allow do projeto. Bash solto, Edit, Write e WebFetch ficam de fora. Permissão negada de MCP vira uma pergunta com o comando exato;
 "liberar sempre" grava a regra (`brain agent allow`, em `[tui].agent_allow`, ou em `[runner].allow` para MCP de leitura). Ferramenta de
 **escrita** no mundo exterior (enviar, postar, criar, mover) nunca é liberada por ali: passa pelas portas (`/outbox`, `/publish`).
 
-**O chat do Claude Code também nasce autorizado.** O repo traz `.claude/settings.json` com as ferramentas nativas liberadas (`Bash`
-inteiro incluído) e, em `deny`, os limites da Constituição (livro-razão, `config/.env`, `git push --force`, `--no-verify`).
+**O chat do Claude Code nasce com allowlist.** O repo traz `.claude/settings.json` com Bash só nos padrões fechados
+(`./brain`, `git status`/`diff`/`log`, `ls`, `rg`) e leitura (`Read`, `Glob`, `Grep`). Bash solto, Edit, Write, WebFetch,
+WebSearch e Task não vêm liberados — editar pede licença. Em `deny` e no sandbox ficam os limites da Constituição:
+livro-razão, `config/.env`, `~/.ssh`, `~/.aws`, `git push --force`, `--no-verify`, e leitores que não são o `cat`
+(`head`, `less`, `python`).
 `./brain agent permissions` gera `.claude/settings.local.json` (não vai ao git) com os MCP de leitura de `[runner].allow`, a porta
 oppdrive, os extras de `[tui].agent_allow` e as pastas da instância (`additionalDirectories`: raiz, vault, repos do `watch.toml`).
 Roda sozinho no `init`, no `agent allow`, no `update` e no noturno; `./brain doctor` avisa se estiver desatualizado. Se ainda

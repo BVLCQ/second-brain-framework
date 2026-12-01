@@ -83,6 +83,7 @@ class FormSpec:
     intercept: Callable[[dict], bool] | None = None  # roda ao confirmar; True = assumiu o fluxo (ex.: perguntar antes de gravar)
     help: Callable[[], Text] | None = None           # tecla ?: orientações de preenchimento (ex.: metodologia do ICE)
     help_title: str = "Orientações"                  # título da tela que o ? abre
+    env_of: Callable[[dict], dict] | None = None     # segredos do formulário → ambiente do filho (fora do argv)
 
 
 @dataclass

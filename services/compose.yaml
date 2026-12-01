@@ -41,11 +41,11 @@ services:
       # consolidação em andamento ficava presa em "processing" para sempre.
       HINDSIGHT_API_WORKER_ID: hindsight
       # Idiomas usados aqui: pt-BR, es, en — modelos multilíngues.
-      # Provedores (plano memory-providers.md): o wizard e o `brain memory providers set` gravam no
-      # config/.env; o bloco env_file abaixo injeta TODAS as chaves HINDSIGHT_API_* dele no container
-      # (dims, candidatos, modelos por operação, wire do reranker…). Os cinco campos abaixo são o
-      # stack local de fábrica: valem quando o .env não define — `environment:` vence `env_file:`,
-      # então recrie SEMPRE com --env-file config/.env depois de trocar de provedor.
+      # Provedores: o wizard e o `brain memory providers set` gravam SÓ as variáveis HINDSIGHT_API_*
+      # em config/hindsight.env. O env_file abaixo aponta para esse arquivo — o Compose não filtra
+      # chaves, então o config/.env (GOOGLE_*, GITHUB_TOKEN) não entra no container.
+      # Os campos abaixo são o stack local de fábrica: valem quando o arquivo da memória não define.
+      # `environment:` vence `env_file:`, então recrie com --env-file config/hindsight.env depois de trocar.
       HINDSIGHT_API_EMBEDDINGS_PROVIDER: ${HINDSIGHT_API_EMBEDDINGS_PROVIDER:-openai}
       HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL: ${HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL:-http://host.docker.internal:1234/v1}
       HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL: ${HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL:-text-embedding-bge-m3}
@@ -54,9 +54,9 @@ services:
       # 400 ms; nuvem — Fireworks Qwen3-Reranker-8B, Cohere, ZeroEntropy… — entra pelo config/.env).
       HINDSIGHT_API_RERANKER_PROVIDER: ${HINDSIGHT_API_RERANKER_PROVIDER:-rrf}
     env_file:
-      # config da instância (chaves de provedor) — relativo a services/: ../config/.env.
-      # required: false: instância sem .env sobe com o stack local de fábrica.
-      - path: ../config/.env
+      # Só as chaves da memória. GOOGLE_* e GITHUB_TOKEN ficam no config/.env e não entram aqui.
+      # required: false: instância sem o arquivo sobe com o stack local de fábrica.
+      - path: ../config/hindsight.env
         required: false
     volumes:
       - hindsight-data:/home/hindsight/.pg0

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import contextlib
 import io
 import subprocess
@@ -221,10 +222,12 @@ class TestProvidersHygiene(unittest.TestCase):
 
             res = providers.set_slot(b, "embeddings", "local")
             self.assertEqual(res["provider"], "local")
-            raw_env = b.inst.env_file.read_text(encoding="utf-8")
+            raw_env = providers.hindsight_env_path(b.inst).read_text(encoding="utf-8")
             for ln in raw_env.splitlines():
                 self.assertFalse(ln.startswith("="), ln)
                 self.assertNotIn("API_KEY=", ln)
+            if b.inst.env_file.exists():
+                self.assertNotIn("API_KEY=", b.inst.env_file.read_text(encoding="utf-8"))
 
             # CLI sem --key (args.key = None) funciona em embeddings local
             args_ok = argparse.Namespace(
@@ -303,10 +306,10 @@ class TestProvidersHygiene(unittest.TestCase):
             fake_secret = "fw-" + "demo" + "01"
             args = argparse.Namespace(
                 pcmd="set", slot="embeddings", provider="fireworks",
-                model="", models="", base_url="", dimensions=0, candidates=0, key=fake_secret,
+                model="", models="", base_url="", dimensions=0, candidates=0, key=None,
             )
             buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
+            with contextlib.redirect_stdout(buf), mock.patch.dict(os.environ, {"BRAIN_KEY": fake_secret}):
                 providers.cli(args, b)
             out = buf.getvalue()
             self.assertIn("vetores antigos", out)

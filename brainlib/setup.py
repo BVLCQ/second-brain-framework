@@ -948,7 +948,8 @@ def _st_memoria(brain) -> str:
     return "off" if m == "none" else "done"
 
 
-def _providers_step(brain, ui, slots: list[str], going_full: bool | None = None) -> bool:
+def _providers_step(brain, ui, slots: list[str], going_full: bool | None = None,
+                    approval: str | None = None) -> bool:
     """Escolha de provedores por slot (plano memory-providers.md) — wizard e re-edição usam o mesmo
     caminho do `brain memory providers set`. Devolve True se o .env mudou (container a recriar)."""
     from . import providers as prov
@@ -1005,7 +1006,8 @@ def _providers_step(brain, ui, slots: list[str], going_full: bool | None = None)
                         "full com embeddings local precisa do LM Studio no ar — nada foi gravado nem recriado",
                         code=4,
                     )
-            res = prov.set_slot(brain, slot, p, model=pre_model if p != "off" else "", dimensions=pre_dims)
+            res = prov.set_slot(brain, slot, p, model=pre_model if p != "off" else "", dimensions=pre_dims,
+                                approval=approval, _terminal=bool(getattr(ui, "interactive", False)))
             ui.say(f"✓ {slot}: {info['label']}")
             if slot == "embeddings" and p == "local" and going_full:
                 ui.say("  embeddings local — os vetores não saem da máquina; o LLM continua na nuvem "
@@ -1077,7 +1079,8 @@ def _providers_step(brain, ui, slots: list[str], going_full: bool | None = None)
             if slot == "llm" else None
         res = prov.set_slot(brain, slot, p, model=model, models=models, base_url=base_url,
                             dimensions=pre_dims, candidates=candidates, key=key, recall=recall,
-                            effort=effort, efforts=efforts or None)
+                            effort=effort, efforts=efforts or None, approval=approval,
+                            _terminal=bool(getattr(ui, "interactive", False)))
         ui.say(f"✓ {slot} → {res['label']}" + (" (chave gravada no config/.env)" if key else ""))
         if slot == "llm" and res.get("models"):
             ui.say("  modelos: " + " · ".join(f"{op}={m}" for op, m in res["models"].items()))
@@ -1111,8 +1114,9 @@ def _auth_claude_token(brain, ui) -> bool:
         for ln in (out or "").strip().splitlines()[-5:]:
             ui.say("  " + _redact_token(ln))
         return False
-    set_env(brain.inst, {"HINDSIGHT_API_LLM_API_KEY": m.group(0)})
-    ui.say("✓ token gravado no config/.env (HINDSIGHT_API_LLM_API_KEY, 0600) — nunca volta para a tela")
+    from . import providers as prov
+    prov.write_memory_env(brain.inst, {"HINDSIGHT_API_LLM_API_KEY": m.group(0)})
+    ui.say("✓ token gravado em config/hindsight.env (HINDSIGHT_API_LLM_API_KEY, 0600) — nunca volta para a tela")
     ui.say("  a chave fica guardada; o reparo recria o servidor para ela valer.")
     return True
 
@@ -1149,7 +1153,8 @@ def _auth_xai_device(brain, ui) -> bool:
         return False
     from . import memory
     mem = brain.inst.cfg["memory"]
-    env_file = brain.inst.env_file if brain.inst.env_file.exists() else None
+    from . import providers as prov
+    env_file = prov.compose_env_file(brain.inst)
     ui.say("subindo o servidor de memória com o volume de credenciais…")
     mode = memory.mode(mem)
     if mode == "full" and not _local_emb_preflight(brain, ui, mode):
@@ -1267,7 +1272,8 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
         if gate.strip().lower() not in gates.ACCEPTED_WORDS:
             ui.say("✗ sem o \"ok\" literal o modo full não é gravado — nada mudou")
             return
-    env_file = brain.inst.env_file if brain.inst.env_file.exists() else None
+        # Antes de gravar provedor, chave ou endereço: o agente e o noturno param aqui.
+        gates.verify_approval(gate, what="memory setup --mode full", allow_surface=False)
     # decisor ligado no recall: o reranker fica inerte. No wizard ele sai da lista; no roteiro (`only`) o payload pode
     # nomeá-lo — e ainda assim o slot não é regravado (o .env atual é preservado)
     skip_rer = bool(getattr(ui, "decision_recall", False))
@@ -1276,8 +1282,12 @@ def _run_memoria(brain, ui, mode_hint: str | None = None, only: list[str] | None
     if skip_rer:
         slots = [s for s in slots if s != "reranker"]
     owed = _recreate_mark(brain).exists()
-    step_changed = _providers_step(brain, ui, slots, going_full=mode == "full")
+    word = getattr(ui, "approval_word", None)
+    step_changed = _providers_step(brain, ui, slots, going_full=mode == "full",
+                                   approval=word if isinstance(word, str) else None)
     env_changed = env_dirty or owed or step_changed
+    from . import providers as _prov_env
+    env_file = _prov_env.compose_env_file(brain.inst)
     mem = brain.inst.cfg["memory"]                       # set_slot recarregou a config
     health = hindsight_health(url)
     # embed: sempre (o up -d vem logo); full: quando vai subir, recriar, ou ainda deve uma recriação
@@ -1338,9 +1348,11 @@ class ScriptedMemoriaUI:
     def __init__(self, out, choices: dict[str, str], keys: dict[str, str], model: str, consent: bool,
                  base_url: str = "", models_override: bool = False,
                  slot_models: dict[str, dict] | None = None,
-                 decision_recall: bool = False, decision_candidates: int = 0, decision_base_url: str = ""):
+                 decision_recall: bool = False, decision_candidates: int = 0, decision_base_url: str = "",
+                 approval_word: str = ""):
         self.out, self.choices, self.keys = out, choices, keys
         self.model, self.consent, self.base_url = model, consent, base_url
+        self.approval_word = approval_word
         self.models_override = models_override
         self.slot_models = slot_models or {}       # slot → {model, base_url}: o que o payload trouxe para ELE
         self.decision_recall = decision_recall
@@ -1555,12 +1567,24 @@ def validate_memory_setup(data: dict) -> dict:
         if dec_cands <= 0:
             raise util.BrainError("ligar o decisor no recall exige o teto de candidatos (--candidates N)", code=4)
 
-    consent = bool(data.get("consent")) or str(data.get("approval") or "").strip().lower() in gates.ACCEPTED_WORDS
-    if mode == "full" and not consent:
-        raise util.BrainError('o modo full precisa do seu aceite ("ok"/consent): o texto do vault vai para a API',
-                              code=4)
-    if mode == "full" and util.is_nightly():
-        raise util.BrainError("o noturno não liga o modo full (gate de egress pede o dono presente)", code=4)
+    # Aceite do modo full: a palavra literal ("ok"/"aprovo") ou o booleano True do painel.
+    # A string "false", 1 e qualquer outro valor truthy NÃO contam. Agente e noturno param aqui,
+    # antes de qualquer gravação de provedor.
+    approval_raw = data.get("approval")
+    if mode == "full":
+        if isinstance(approval_raw, str) and approval_raw.strip():
+            gates.verify_approval(approval_raw, what="memory setup --mode full", allow_surface=False)
+            consent = True
+        elif data.get("consent") is True:
+            gates.require_owner_present("memory setup --mode full")
+            consent = True
+        else:
+            gates.verify_approval(approval_raw if isinstance(approval_raw, str) else "",
+                                  what="memory setup --mode full", allow_surface=False)
+            consent = True
+    else:
+        consent = data.get("consent") is True or (
+            isinstance(approval_raw, str) and approval_raw.strip().lower() in gates.ACCEPTED_WORDS)
 
     k_top = _key_ok(data.get("key"))
     k_llm = _key_ok(llm_in.get("key"))
@@ -1734,7 +1758,7 @@ def configure_memory(brain, data: dict, say=print) -> str:
                 rotate[prov.DECISION_WIRE_KEY] = k          # o servidor lê a do provedor ativo
     if rotate:
         prov._guard_env_updates(rotate)
-        set_env(brain.inst, rotate)
+        prov.write_memory_env(brain.inst, rotate)
     llm_base = v["slots"].get("llm", {}).get("base_url", "")
     dec = v["slots"].get("decision", {}).get("provider", "off")
     # modelo/endpoint que a UI roteirizada responde por slot (embeddings e reranker `custom` pedem os dois; a tela
@@ -1759,7 +1783,8 @@ def configure_memory(brain, data: dict, say=print) -> str:
                            decision_recall=recall_efet,
                            decision_candidates=cands_efet,
                            decision_base_url=str(v.get("dec_base_url") or ""),
-                           slot_models=slot_models)
+                           slot_models=slot_models,
+                           approval_word=str(data.get("approval") or "").strip())
     _run_memoria(brain, ui, mode_hint=mode, only=todo, env_dirty=bool(rotate))
     final = memory.mode(config.reload(brain.inst).cfg["memory"])
     if final == "none":

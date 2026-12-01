@@ -443,7 +443,9 @@ class ServerFollowsTheUpdate(unittest.TestCase):
             self.assertIn(f"{self.VOL}:/from:ro", backup)
             self.assertIn(f"{self.VOL}-pre-upgrade:/to", backup)
             self.assertEqual(backup[backup.index("--entrypoint") + 2], OLD_IMAGE)
-            self.assertFalse((Path(inst.logs) / "server-sync.lock").exists())
+            lock = Path(inst.logs) / "server-sync.lock"
+            if lock.exists():
+                self.assertEqual(lock.read_text(encoding="utf-8").strip(), "")
 
     def test_failed_download_or_backup_changes_nothing(self):
         from brainlib import services

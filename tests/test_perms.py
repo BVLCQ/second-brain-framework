@@ -1,4 +1,4 @@
-"""Sessão interativa do Claude Code pré-autorizada: o cérebro não pede licença para ls, cat, pastas ou MCP de leitura."""
+"""Sessão interativa do Claude Code: allow estreito (./brain, git, ls, rg, leitura) e segredo fora do Bash."""
 import json
 import tempfile
 import unittest
@@ -25,13 +25,31 @@ class StaticSettingsTest(unittest.TestCase):
         committed = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
         self.assertTrue(set(runner.CLAUDE_TOOLS) <= set(committed["permissions"]["allow"]))
 
-    def test_bash_is_unrestricted_and_constitution_limits_are_denied(self):
-        allow = perms.static_settings()["permissions"]["allow"]
-        self.assertIn("Bash", allow)
-        deny = perms.static_settings()["permissions"]["deny"]
+    def test_bash_is_narrow_and_secret_readers_are_denied(self):
+        settings = perms.static_settings()
+        allow = settings["permissions"]["allow"]
+        for bare in ("Bash", "Edit", "Write", "WebFetch", "WebSearch", "Task", "NotebookEdit"):
+            self.assertNotIn(bare, allow)
+        for kept in ("Read", "Glob", "Grep"):
+            self.assertIn(kept, allow)
+        for pat in ("Bash(./brain *)", "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(ls*)", "Bash(rg*)"):
+            self.assertIn(pat, allow)
+        self.assertEqual(settings["permissions"]["defaultMode"], "default")
+        deny = settings["permissions"]["deny"]
         self.assertIn("Edit(/vault/PROCESSED/_ledger/**)", deny)
         self.assertIn("Bash(*--no-verify*)", deny)
         self.assertIn("Read(/config/.env)", deny)
+        for reader in ("head", "less", "python", "base64", "curl"):
+            self.assertTrue(any(f"Bash(*{reader} " in rule and ".env" in rule for rule in deny), reader)
+            self.assertTrue(any(f"Bash(*{reader} " in rule and ".ssh" in rule for rule in deny), reader)
+            self.assertTrue(any(f"Bash(*{reader} " in rule and ".aws" in rule for rule in deny), reader)
+        for broad in ("Bash(*head *)", "Bash(*less *)", "Bash(*python*)"):
+            self.assertIn(broad, deny)
+        fs = settings["sandbox"]["filesystem"]
+        self.assertTrue(settings["sandbox"]["enabled"])
+        self.assertIn("config/.env", fs["denyRead"])
+        self.assertIn("~/.ssh", fs["denyRead"])
+        self.assertIn("~/.aws", fs["denyRead"])
 
     def test_local_settings_file_is_gitignored(self):
         self.assertIn(".claude/settings.local.json", (ROOT / ".gitignore").read_text(encoding="utf-8"))

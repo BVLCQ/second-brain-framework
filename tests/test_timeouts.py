@@ -203,13 +203,17 @@ class TestTuiSetupTimeouts(unittest.TestCase):
         # Primeira chamada: criação do venv
         argv_venv, kw_venv = calls[0]
         self.assertEqual(argv_venv[0], sys.executable)
-        self.assertEqual(argv_venv[1:3], ["-m", "venv"])
+        self.assertEqual(argv_venv[1], "-I")
+        self.assertEqual(argv_venv[2:4], ["-m", "venv"])
         self.assertEqual(kw_venv.get("timeout"), tui.VENV_TIMEOUT_S)
+        self.assertEqual(Path(kw_venv.get("cwd")), tui.FRAMEWORK)
 
         # Segunda chamada: pip install
         argv_pip, kw_pip = calls[1]
-        self.assertEqual(argv_pip[1:3], ["-m", "pip"])
+        self.assertEqual(argv_pip[1], "-I")
+        self.assertEqual(argv_pip[2:4], ["-m", "pip"])
         self.assertEqual(kw_pip.get("timeout"), tui.PIP_TIMEOUT_S)
+        self.assertEqual(Path(kw_pip.get("cwd")), tui.FRAMEWORK)
 
     def test_tui_setup_venv_timeout_raises_brain_error(self):
         def fake_run(argv, **kw):
@@ -246,6 +250,49 @@ class TestTuiSetupTimeouts(unittest.TestCase):
             self.assertIn("pip", str(ctx.exception))
             self.assertIn(f"{tui.PIP_TIMEOUT_S}s", str(ctx.exception))
 
+
+    def test_hostile_cwd_does_not_import_venv_py(self):
+        """Um venv.py no cwd de quem chama não roda: -I e cwd na pasta da instalação."""
+        import os
+        hostile = self.root / "hostile"
+        hostile.mkdir()
+        marker = hostile / "marker-imported"
+        (hostile / "venv.py").write_text(
+            "from pathlib import Path\n"
+            f"Path({str(marker)!r}).write_text('pwned')\n",
+            encoding="utf-8",
+        )
+        install = self.root / "install"
+        install.mkdir()
+        (install / tui.REQS).write_text("# vazio de propósito\n", encoding="utf-8")
+        fake = self.root / "fake-python"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "from pathlib import Path\n"
+            "argv = sys.argv[1:]\n"
+            "isolated = '-I' in argv or '-P' in argv\n"
+            "plant = Path.cwd() / 'venv.py'\n"
+            "if (not isolated) and plant.is_file() and 'venv' in argv:\n"
+            "    exec(compile(plant.read_text(), str(plant), 'exec'), {'__name__': 'venv'})\n"
+            "if 'venv' in argv:\n"
+            "    dest = Path(argv[-1])\n"
+            "    py = dest / 'bin' / 'python'\n"
+            "    py.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    py.write_bytes(Path(sys.argv[0]).read_bytes())\n"
+            "    py.chmod(0o755)\n"
+            "raise SystemExit(0)\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        here = Path.cwd()
+        try:
+            os.chdir(hostile)
+            with mock.patch("brainlib.tui.sys.executable", str(fake)), mock.patch("sys.stdout", io.StringIO()):
+                tui.setup(install)
+        finally:
+            os.chdir(here)
+        self.assertFalse(marker.exists(), "venv.py do cwd foi importado")
 
 class TestSetupOAuthTimeouts(unittest.TestCase):
     def _run_oauth(self, run_side_effect=None):

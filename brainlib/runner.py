@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import json
 import os
 import plistlib
 import re
@@ -22,12 +23,23 @@ from pathlib import Path
 
 from . import config, util
 
-BASH_ALLOW = "Bash"   # sessão interativa do dono (.claude/settings.json); não entra nos presets headless
-# Ferramentas nativas da sessão interativa do dono (`perms.static_settings`).
-CLAUDE_TOOLS = [BASH_ALLOW, "Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "WebFetch", "WebSearch", "Task"]
+# Sessão interativa versionada (`.claude/settings.json`): só estes comandos, mais leitura.
+# Bash solto, Edit, Write, WebFetch, WebSearch e Task não entram — o resto pede licença.
+INTERACTIVE_BASH = [
+    "Bash(./brain *)",
+    "Bash(./brain)",
+    "Bash(git status*)",
+    "Bash(git diff*)",
+    "Bash(git log*)",
+    "Bash(ls*)",
+    "Bash(rg*)",
+]
+CLAUDE_TOOLS = [*INTERACTIVE_BASH, "Read", "Glob", "Grep"]
 # Ferramentas nativas dos presets headless (noturno e ações ⚡): leitura + `./brain` apenas, sem Bash irrestrito
 # nem Edit/Write/NotebookEdit/WebFetch/WebSearch/Task. MCP não entra aqui: leitura vai em [runner].allow, escrita só pelas portas.
 HEADLESS_TOOLS = ["Read", "Grep", "Glob", "Bash(./brain *)", "Bash(./brain)"]
+# Negadas no argv do claude noturno (vencem allow do usuário). Bash fica só no allow estreito (`./brain`).
+HEADLESS_DENY_TOOLS = ["Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task"]
 # Negações extras de ambiente no headless para o filho não limpar BRAIN_AGENT nem inspecionar o env.
 HEADLESS_ENV_DENIES: tuple[str, ...] = (
     "Bash(env *)",
@@ -45,7 +57,8 @@ WATCH_MUTATION_DENIES: tuple[str, ...] = (
     "Edit(**/config/watch.toml)",
     "Write(**/config/watch.toml)",
 )
-# Flags de bypass total dos presets não-claude: nunca sobem no noturno.
+# Flags de bypass total dos presets não-claude. Saem do noturno, do painel e da TUI.
+# Um terminal interativo com o dono presente só as recupera com allow_bypass=True (padrão OFF).
 BYPASS_FLAGS: frozenset[str] = frozenset({
     "--force",
     "--full-auto",
@@ -56,7 +69,7 @@ NIGHTLY_SAFE_PRESETS: frozenset[str] = frozenset({"claude"})
 
 PRESETS: dict[str, list[str]] = {
     "cursor": ["cursor-agent", "-p", "--force", "--output-format", "text", "{prompt}"],
-    "claude": ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits",
+    "claude": ["claude", "-p", "{prompt}", "--permission-mode", "dontAsk",
                "--allowedTools", *HEADLESS_TOOLS],
     "codex": ["codex", "exec", "--full-auto", "{prompt}"],
     "agy": ["agy", "-p", "{prompt}", "--dangerously-skip-permissions"],
@@ -124,44 +137,97 @@ def disallowed_tools(cfg: dict) -> list[str]:
     from . import perms
     door = set(door_allow(cfg))
     mcp_deny = [pat for pat in MCP_WRITE_DENY_PATTERNS if not any(fnmatch.fnmatchcase(d, pat) for d in door)]
-    return [*perms.DENY, *HEADLESS_ENV_DENIES, *WATCH_MUTATION_DENIES, *mcp_deny]
+    return [*HEADLESS_DENY_TOOLS, *perms.DENY, *HEADLESS_ENV_DENIES, *WATCH_MUTATION_DENIES, *mcp_deny]
 
 
-def preset_argv(name: str, cfg: dict, prompt: str, *, night: bool = True) -> list[str] | None:
+def strip_bypass(argv: list[str], *, allow_bypass: bool = False) -> list[str]:
+    """Tira `--force`, `--full-auto`, `--dangerously-skip-permissions` e `--yolo`.
+    `allow_bypass` fica desligado no painel, na TUI e no noturno; só um terminal interativo que passa True os mantém."""
+    if allow_bypass:
+        return list(argv)
+    return [p for p in argv if p not in BYPASS_FLAGS]
+
+
+def _insert_before_tool_flags(argv: list[str], flags: list[str]) -> list[str]:
+    """Encaixa flags antes de `--disallowedTools`/`--allowedTools` (os dois são variádicos)."""
+    if "--disallowedTools" in argv:
+        i = argv.index("--disallowedTools")
+    elif "--allowedTools" in argv:
+        i = argv.index("--allowedTools")
+    else:
+        return [*argv, *flags]
+    return [*argv[:i], *flags, *argv[i:]]
+
+
+def headless_settings() -> dict:
+    """Configuração que o noturno grava e passa em `--settings`: não herda o allow do projeto nem `acceptEdits`."""
+    from . import perms
+    return {
+        "permissions": {
+            "defaultMode": "dontAsk",
+            "allow": list(HEADLESS_TOOLS),
+            "deny": [
+                *HEADLESS_DENY_TOOLS,
+                "Edit(/config/**)", "Write(/config/**)",
+                "Edit(/.claude/**)", "Write(/.claude/**)",
+                "Edit(/services/**)", "Write(/services/**)",
+                "Edit(/brain)", "Write(/brain)",
+                *perms.DENY,
+                *HEADLESS_ENV_DENIES,
+            ],
+        },
+    }
+
+
+def write_headless_settings(inst) -> Path:
+    """Arquivo restrito da rodada headless (vault/logs, fora do git). O projeto não entra nessa fonte."""
+    path = inst.logs / "claude-headless-settings.json"
+    util.atomic_write(path, json.dumps(headless_settings(), ensure_ascii=False, indent=2) + "\n")
+    return path
+
+
+def preset_argv(name: str, cfg: dict, prompt: str, *, night: bool = True, allow_bypass: bool = False) -> list[str] | None:
     """argv do preset `name` com `prompt`, ou None sem binário no PATH. claude ganha --model, --disallowedTools e as regras MCP.
-    Com `night=True`, remove flags de bypass total (`--force`, `--full-auto`, `--dangerously-skip-permissions`, `--yolo`)."""
+    Flags de bypass só permanecem com `allow_bypass=True` (padrão OFF). No noturno o claude ainda troca `acceptEdits`
+    por `dontAsk` e isola a fonte (`--setting-sources user`), para o allow do projeto não valer."""
     preset = PRESETS.get(name)
     if not preset or not shutil.which(preset[0]):
         return None
-    argv = [p.replace("{prompt}", prompt) for p in preset if not (night and p in BYPASS_FLAGS)]
+    argv = strip_bypass([p.replace("{prompt}", prompt) for p in preset], allow_bypass=allow_bypass)
     if name == "claude":
+        if night:
+            argv = ["dontAsk" if p == "acceptEdits" else p for p in argv]
         r = cfg["runner"]
         if r.get("model"):   # antes do --allowedTools (variádico): flag depois dele seria engolida
             argv = [argv[0], "--model", str(r["model"])] + argv[1:]
-        disallowed = disallowed_tools(cfg)
+        disallowed = list(disallowed_tools(cfg))
+        if night:
+            disallowed += [t for t in HEADLESS_DENY_TOOLS if t not in disallowed]
+            # Não carrega a fonte `user`: o allow de lá (Bash solto) se soma ao do arquivo restrito.
         if disallowed:       # antes do --allowedTools (variádico)
-            idx = argv.index("--allowedTools")
-            argv[idx:idx] = ["--disallowedTools", *disallowed]
+            argv = _insert_before_tool_flags(argv, ["--disallowedTools", *disallowed])
         argv += filtered_mcp_allow(cfg, include_tui=False)
     return argv
 
 
-def agent_candidates(cfg: dict) -> list[tuple[str, list[str]]]:
+def agent_candidates(cfg: dict, *, allow_bypass: bool = False) -> list[tuple[str, list[str]]]:
     """(nome, argv) na ordem de tentativa. `command` próprio: só ele. auto: a AUTO_ORDER com binário.
-    Escolhido: ele primeiro; com [runner].fallback, depois o resto da AUTO_ORDER com binário."""
+    Escolhido: ele primeiro; com [runner].fallback, depois o resto da AUTO_ORDER com binário.
+    Bypass de fornecedor só com `allow_bypass=True`."""
     r = cfg["runner"]
     prompt = NIGHT_PROMPT.format(base=r["prompt"])
     if r.get("command"):
-        return [("command", [part.replace("{prompt}", prompt) for part in shlex.split(r["command"])])]
+        argv = [part.replace("{prompt}", prompt) for part in shlex.split(r["command"])]
+        return [("command", strip_bypass(argv, allow_bypass=allow_bypass))]
     if r["agent"] == "none":
         return []
     names = list(AUTO_ORDER) if r["agent"] == "auto" else [r["agent"]] + (
         [n for n in AUTO_ORDER if n != r["agent"]] if r.get("fallback", True) else [])
-    return [(n, a) for n in names if (a := preset_argv(n, cfg, prompt))]
+    return [(n, a) for n in names if (a := preset_argv(n, cfg, prompt, allow_bypass=allow_bypass))]
 
 
-def agent_command(cfg: dict) -> list[str] | None:
-    c = agent_candidates(cfg)
+def agent_command(cfg: dict, *, allow_bypass: bool = False) -> list[str] | None:
+    c = agent_candidates(cfg, allow_bypass=allow_bypass)
     return c[0][1] if c else None
 
 
@@ -187,7 +253,7 @@ def _probe_argv(name: str, cfg: dict) -> list[str] | None:
         cmd = cfg["runner"].get("command") or ""
         if not cmd:
             return None
-        return [p.replace("{prompt}", PROBE_PROMPT) for p in shlex.split(cmd)]
+        return strip_bypass([p.replace("{prompt}", PROBE_PROMPT) for p in shlex.split(cmd)])
     return preset_argv(name, cfg, PROBE_PROMPT)
 
 
@@ -293,6 +359,8 @@ def run_agent(brain, ran: dict | None = None, run=None) -> str:
             failed.append(unsup)
             continue
         attempted += 1
+        if name == "claude":
+            cmd = _insert_before_tool_flags(cmd, ["--settings", str(write_headless_settings(brain.inst))])
         before = _footprint(brain)
         rc, why = _attempt(brain, cmd, env, timeout, run=run)     # TimeoutExpired sobe: rodou de verdade, não há fallback
         if rc == 0:

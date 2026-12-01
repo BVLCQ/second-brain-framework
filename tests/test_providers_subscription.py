@@ -405,7 +405,7 @@ class RunLlmAuthTests(unittest.TestCase):
             env = config.load_env(b.inst)
             self.assertEqual(env.get("HINDSIGHT_API_LLM_API_KEY"), token)
             self.assertFalse(any(token in ln or "x" * 30 in ln for ln in ui.log))
-            self.assertTrue(any("config/.env" in ln for ln in ui.log))
+            self.assertTrue(any("config/hindsight.env" in ln for ln in ui.log))
 
     def test_claude_token_flow_failure_redacts_and_narrates_login(self):
         with tempfile.TemporaryDirectory() as td:

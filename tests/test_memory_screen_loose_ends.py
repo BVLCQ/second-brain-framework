@@ -210,7 +210,7 @@ class TheScreenKeepsTheEndpointItDoesNotEdit(unittest.TestCase):
     def test_a_proxy_set_by_the_cli_comes_back_in_the_draft_and_in_the_body(self):
         with tempfile.TemporaryDirectory() as td:
             b = self._full(td)
-            providers.set_slot(b, "llm", "fireworks", key="fw-" + "2", base_url=PROXY)
+            providers.set_slot(b, "llm", "fireworks", key="fw-" + "2", base_url=PROXY, approval="ok")
             b.inst = config.load(b.inst.root)
             st = providers.stack(b)
             out = _screen_bodies(st, _menus(b)["providers"], 'draft.llm.model = "outro-modelo";')
@@ -220,7 +220,7 @@ class TheScreenKeepsTheEndpointItDoesNotEdit(unittest.TestCase):
     def test_editing_another_field_of_the_llm_slot_keeps_the_proxy_in_the_env(self):
         with tempfile.TemporaryDirectory() as td:
             b = self._full(td)
-            providers.set_slot(b, "llm", "fireworks", key="fw-" + "2", base_url=PROXY)
+            providers.set_slot(b, "llm", "fireworks", key="fw-" + "2", base_url=PROXY, approval="ok")
             b.inst = config.load(b.inst.root)
             self._screen(b, 'draft.llm.ops.retain = "modelo-barato";')
             self.assertEqual(_env(b)["HINDSIGHT_API_LLM_BASE_URL"], PROXY)
@@ -237,7 +237,11 @@ class TheScreenKeepsTheEndpointItDoesNotEdit(unittest.TestCase):
             d = _node(f"""const cur = {json.dumps(st)}, m = {json.dumps(menus)};
 process.stdout.write(JSON.stringify(memDraft("llm", cur.llm, m.llm.find(x => x.key === "fireworks")).base_url))""")
             self.assertEqual(d, "")                                                    # o padrão vira placeholder
-            self._screen(b, 'draft.llm.base_url = ' + json.dumps(PROXY) + ';')
+            # Trocar o host pede a chave de novo e o aceite: a chave salva não segue para outro endereço.
+            body = {"mode": "full", "consent": True, "approval": "ok",
+                    **_screen_bodies(st, menus, "draft.llm.base_url = " + json.dumps(PROXY) + ";")}
+            body["llm"]["key"] = "fw-" + "2"
+            _apply(b, body)
             self.assertEqual(_env(b)["HINDSIGHT_API_LLM_BASE_URL"], PROXY)
             b.inst = config.load(b.inst.root)
             self._screen(b, 'draft.llm.base_url = "";')                                 # apagou: volta ao padrão
@@ -246,8 +250,8 @@ process.stdout.write(JSON.stringify(memDraft("llm", cur.llm, m.llm.find(x => x.k
     def test_embeddings_and_reranker_endpoints_survive_an_edit_too(self):
         with tempfile.TemporaryDirectory() as td:
             b = self._full(td)
-            providers.set_slot(b, "embeddings", "fireworks", key="fw-" + "1", base_url=PROXY)
-            providers.set_slot(b, "reranker", "cohere", key="ck-" + "1", base_url=PROXY + "/rerank")
+            providers.set_slot(b, "embeddings", "fireworks", key="fw-" + "1", base_url=PROXY, approval="ok")
+            providers.set_slot(b, "reranker", "cohere", key="ck-" + "1", base_url=PROXY + "/rerank", approval="ok")
             b.inst = config.load(b.inst.root)
             st = self._screen(b, 'draft.embeddings.dimensions = "1024"; draft.reranker.candidates = "30";')
             self.assertEqual(st["embeddings"]["base_url"], PROXY)
@@ -258,7 +262,7 @@ process.stdout.write(JSON.stringify(memDraft("llm", cur.llm, m.llm.find(x => x.k
     def test_the_endpoint_of_the_previous_provider_does_not_follow_the_switch(self):
         with tempfile.TemporaryDirectory() as td:
             b = _brain(Path(td))
-            providers.set_slot(b, "reranker", "cohere", key="ck-" + "1", base_url=PROXY)
+            providers.set_slot(b, "reranker", "cohere", key="ck-" + "1", base_url=PROXY, approval="ok")
             providers.set_slot(b, "reranker", "zeroentropy", key="ze-" + "1")
             self.assertEqual(providers.stack(b)["reranker"]["base_url"], "")
             providers.set_slot(b, "embeddings", "custom", key="k-" + "1", model="m", base_url=PROXY)
