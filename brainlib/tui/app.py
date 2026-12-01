@@ -1184,6 +1184,10 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
             self.query_one("#detailwrap").border_subtitle = self._detail_subtitle()
             try:
                 for args in cmds:
+                    from .. import activity as _activity
+                    said = _activity.sentence_for_argv(args)
+                    if said:
+                        self.log_line(said, "")
                     self.log_line("$ " + bridge.display(args), "cyan")
                     res = await asyncio.to_thread(bridge.run_brain, self.inst, args)
                     lines = (res.out.splitlines() if res.out else [])
