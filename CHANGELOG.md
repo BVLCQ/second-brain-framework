@@ -1,3 +1,10 @@
+## 2.65.1 — O ícone do Brain volta a reaproveitar a aba aberta
+
+> Resumo: Clicar de novo no ícone do Brain volta para a aba do painel que já está aberta, mesmo com um Chrome de automação (o navegador de um agente) aberto ao lado do seu, em vez de abrir uma aba nova a cada clique.
+
+- **Uma aba só, com dois Chromes abertos.** O ícone procurava a aba do painel pelo nome do navegador (`tell application "Google Chrome"`). Com o Chrome do dono e um Chrome headless de automação abertos ao mesmo tempo (mesmo nome, mesmo app), o macOS entregava a pergunta ao de automação, que não tem a aba, e o painel abria uma aba nova a cada clique. A procura agora fala com cada instância aberta pelo número do processo (`SBApplication` por pid, em JavaScript for Automation) e deixa de fora as headless, que não têm janela na tela. A correção cobre o Safari e os navegadores da família do Chrome.
+- **Testes.** Duas instâncias do mesmo navegador (a aba só na segunda), a headless de fora mesmo tendo a aba, e a releitura da rota escrita de volta na mesma instância. Os scripts compilam no macOS (`osacompile -l JavaScript`).
+
 ## 2.65.0 — O painel fala do que aconteceu, não do comando
 
 > Resumo: A pílula de comando virou a gaveta Atividade, em português. O Início ficou em duas colunas, o título do cartão voltou a ser título, e cada aviso de Saúde tem um botão que repara.

@@ -328,63 +328,42 @@ _SCRIPTABLE = {   # navegadores que o AppleScript controla; a aba do Brain é pr
     "com.vivaldi.vivaldi": ("Vivaldi", "chromium"),
     "com.operasoftware.opera": ("Opera", "chromium"),
 }
-_FIND_TAB = {   # argv: prefixo da aba · URL de destino. Só roda com o app já aberto (o chamador confere): nunca o abre.
-    "safari": '''on run argv
-  set prefix to item 1 of argv
-  set target to item 2 of argv
-  set brainMode to "{mode}"
-  tell application "{app}"
-    repeat with w in windows
-      repeat with t in tabs of w
-        try
-          if (URL of t) starts with prefix then
-            if brainMode is "read" then return URL of t
-            if brainMode is not "focus" then
-              if (URL of t) is not target then set URL of t to target
-            end if
-            set current tab of w to t
-            try
-              set miniaturized of w to false
-            end try
-            set index of w to 1
-            activate
-            return "ok"
-          end if
-        end try
-      end repeat
-    end repeat
-  end tell
-  return ""
-end run''',
-    "chromium": '''on run argv
-  set prefix to item 1 of argv
-  set target to item 2 of argv
-  set brainMode to "{mode}"
-  tell application "{app}"
-    repeat with w in windows
-      set i to 0
-      repeat with t in tabs of w
-        set i to i + 1
-        try
-          if (URL of t) starts with prefix then
-            if brainMode is "read" then return URL of t
-            if brainMode is not "focus" then
-              if (URL of t) is not target then set URL of t to target
-            end if
-            set active tab index of w to i
-            try
-              set minimized of w to false
-            end try
-            set index of w to 1
-            activate
-            return "ok"
-          end if
-        end try
-      end repeat
-    end repeat
-  end tell
-  return ""
-end run''',
+# JXA (`osascript -l JavaScript`). argv: pid · modo (read|focus|set) · prefixo da aba · URL de destino.
+# Fala com o PROCESSO (`SBApplication` por pid), não com o nome do app: com duas instâncias do mesmo navegador — o
+# Chrome do dono e um Chrome headless de automação (agente, testes), mesmo nome e mesmo bundle —, o
+# `tell application "Google Chrome"` do AppleScript ia para a instância errada, não achava a aba e o painel abria
+# outra a cada clique. Por pid também não há como abrir o navegador: o processo já existe (o chamador o achou).
+_JXA_FIND_TAB = r'''ObjC.import("ScriptingBridge");
+function run(argv) {
+  var pid = parseInt(argv[0], 10), mode = argv[1], prefix = argv[2], target = argv[3];
+  try {
+    var app = $.SBApplication.applicationWithProcessIdentifier(pid);
+    if (!app || app.isNil()) return "";
+    var wins = app.valueForKey("windows");
+    for (var i = 0; i < wins.count; i++) {
+      var w = wins.objectAtIndex(i), tabs = w.valueForKey("tabs");
+      for (var j = 0; j < tabs.count; j++) {
+        try {
+          var t = tabs.objectAtIndex(j), url = ObjC.unwrap(t.valueForKey("URL"));
+          if (typeof url !== "string" || url.indexOf(prefix) !== 0) continue;
+          if (mode === "read") return url;
+          if (mode !== "focus" && url !== target) t.setValueForKey($(target), "URL");
+          __SELECT_TAB__
+          try { w.setValueForKey(false, "__MINIMIZED__"); } catch (e) {}
+          w.setValueForKey(1, "index");
+          app.activate;
+          return "ok";
+        } catch (e) {}
+      }
+    }
+  } catch (e) {}
+  return "";
+}'''
+_FIND_TAB = {   # família → script. Só roda contra um processo que já existe: nunca abre o navegador.
+    "safari": _JXA_FIND_TAB.replace("__SELECT_TAB__", 'w.setValueForKey(t, "currentTab");')
+                           .replace("__MINIMIZED__", "miniaturized"),
+    "chromium": _JXA_FIND_TAB.replace("__SELECT_TAB__", 'w.setValueForKey(j + 1, "activeTabIndex");')
+                             .replace("__MINIMIZED__", "minimized"),
 }
 
 
@@ -503,6 +482,8 @@ def focus_open_tab(url: str, *, focus_only: bool = False, keep_route: bool = Fal
     Sem os dois: aponta a aba para a URL pedida (onboarding, por exemplo).
     False = não achou em nenhum / sem permissão — quem chama abre normalmente. Nunca abre navegador.
     O token de sessão (`t=`) é removido antes do argv.
+    Cada instância aberta do navegador é consultada pelo pid (`_gui_pids`): o Chrome do dono e um Chrome de
+    automação rodando ao mesmo tempo são dois processos com o mesmo nome.
     """
     import subprocess
     url = _without_session_token(url)
@@ -515,31 +496,57 @@ def focus_open_tab(url: str, *, focus_only: bool = False, keep_route: bool = Fal
     default = _default_browser()
     cands = ([default] if default else []) + [v for v in _SCRIPTABLE.values() if v != default]
     for app, family in cands:
-        script = _FIND_TAB[family].format(app=app, mode=script_mode)
         try:
-            if subprocess.run(["/usr/bin/pgrep", "-x", app], capture_output=True, timeout=3).returncode != 0:
-                continue
-            r = subprocess.run(["/usr/bin/osascript", "-e", script, prefix, target],
-                               capture_output=True, text=True, timeout=10)
+            pids = _gui_pids(app)
         except (OSError, subprocess.SubprocessError):
             continue
-        if r.returncode != 0:
-            continue
-        got = r.stdout.strip()
-        if keep_route and not focus_only:
-            if not got.startswith(prefix):
-                continue
-            target = _reused_tab_url(url, page=_page_hash(got))
-            script = _FIND_TAB[family].format(app=app, mode="set")
-            try:
-                r = subprocess.run(["/usr/bin/osascript", "-e", script, prefix, target],
-                                   capture_output=True, text=True, timeout=10)
-            except (OSError, subprocess.SubprocessError):
-                continue
-            got = r.stdout.strip() if r.returncode == 0 else ""
-        if got == "ok":
-            return True
+        for pid in pids:
+            got = _run_find_tab(family, pid, script_mode, prefix, target)
+            if keep_route and not focus_only:
+                if not got.startswith(prefix):
+                    continue
+                # a mesma instância que tem a aba: a rota lida dela volta para ela
+                got = _run_find_tab(family, pid, "set", prefix, _reused_tab_url(url, page=_page_hash(got)))
+            if got == "ok":
+                return True
     return False
+
+
+def _gui_pids(app: str) -> list[str]:
+    """PIDs das instâncias abertas de `app` (`pgrep -x`), sem as headless.
+
+    Um Chrome de automação (o navegador de um agente, uma suíte de testes) tem o mesmo nome e o mesmo bundle do
+    Chrome do dono, mas nenhuma janela na tela: focar uma aba ali não mostraria nada. Lista vazia = não está aberto.
+    """
+    import subprocess
+    r = subprocess.run(["/usr/bin/pgrep", "-x", app], capture_output=True, text=True, timeout=3)
+    if r.returncode != 0:
+        return []
+    pids = [p for p in (r.stdout or "").split() if p.isdigit()]
+    if not pids:
+        return []
+    headless: set[str] = set()
+    try:
+        ps = subprocess.run(["/bin/ps", "-ww", "-o", "pid=,args=", "-p", ",".join(pids)],
+                            capture_output=True, text=True, timeout=3)
+        for line in (ps.stdout or "").splitlines():
+            parts = line.split(None, 1)
+            if len(parts) == 2 and "--headless" in parts[1]:
+                headless.add(parts[0])
+    except (OSError, subprocess.SubprocessError):
+        pass                                        # sem `ps`: consulta todas; a aba que importa está na do dono
+    return [p for p in pids if p not in headless]
+
+
+def _run_find_tab(family: str, pid: str, mode: str, prefix: str, target: str) -> str:
+    """Roda `_FIND_TAB[family]` contra o processo `pid`. "" = não achou, sem permissão, erro ou tempo esgotado."""
+    import subprocess
+    try:
+        r = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", _FIND_TAB[family], pid, mode, prefix, target],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 class _MacOpen(webbrowser.BackgroundBrowser):
