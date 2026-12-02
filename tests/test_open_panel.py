@@ -399,6 +399,8 @@ class TabReuseNonceAndServeQueryTests(unittest.TestCase):
         def fake_run(argv, **kw):
             calls.append(argv)
             if argv[0].endswith("pgrep"):
+                return subprocess.CompletedProcess(argv, 0, "4242\n", "")
+            if argv[0].endswith("/ps"):
                 return subprocess.CompletedProcess(argv, 0, "", "")
             return subprocess.CompletedProcess(argv, 0, "ok", "")
 
@@ -429,6 +431,8 @@ class TabReuseNonceAndServeQueryTests(unittest.TestCase):
         def fake_run(argv, **kw):
             calls.append(argv)
             if argv[0].endswith("pgrep"):
+                return subprocess.CompletedProcess(argv, 0, "4242\n", "")
+            if argv[0].endswith("/ps"):
                 return subprocess.CompletedProcess(argv, 0, "", "")
             return subprocess.CompletedProcess(argv, 0, "ok", "")
 
@@ -437,7 +441,7 @@ class TabReuseNonceAndServeQueryTests(unittest.TestCase):
                 mock.patch("subprocess.run", fake_run):
             self.assertTrue(util.focus_open_tab("http://127.0.0.1:8787/#t=tok1", focus_only=True))
         osa = next(c for c in calls if c[0].endswith("osascript"))
-        self.assertIn('set brainMode to "focus"', osa[2])
+        self.assertEqual(osa[-3], "focus")                    # argv: ... <pid> <modo> <prefixo> <destino>
         self.assertEqual(len([c for c in calls if c[0].endswith("osascript")]), 1)
 
     def test_keep_route_puts_the_page_before_the_new_token(self):
@@ -446,8 +450,10 @@ class TabReuseNonceAndServeQueryTests(unittest.TestCase):
         def fake_run(argv, **kw):
             calls.append(argv)
             if argv[0].endswith("pgrep"):
+                return subprocess.CompletedProcess(argv, 0, "4242\n", "")
+            if argv[0].endswith("/ps"):
                 return subprocess.CompletedProcess(argv, 0, "", "")
-            mode = "read" if 'set brainMode to "read"' in argv[2] else "set"
+            mode = argv[-3]
             out = "http://127.0.0.1:8787/#todo" if mode == "read" else "ok"
             return subprocess.CompletedProcess(argv, 0, out, "")
 
