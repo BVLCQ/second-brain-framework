@@ -390,18 +390,18 @@ def _llm_auth_state(brain, _providers) -> dict:
                 "note": "", "fix": "", "flow": "", "family": ""}
 
 
-def _prereqs() -> dict:
+def _prereqs(cfg: dict | None = None) -> dict:
     """Docker/OrbStack e LM Studio no ar? (até 13 s de checagem — guardado por 60 s, o painel consulta toda hora).
     `lmstudio` é o booleano (servidor responde); `lmstudio_state` distingue instalado (o Brain sobe ao ativar)
     de ausente (o Brain instala ao ativar) — instalado nunca mais vira "falta — baixar"."""
     from . import setup
     if _PREREQ["value"] is None or time.time() - _PREREQ["at"] > 60:
-        up = setup.lmstudio_up()
+        up = setup.lmstudio_up(cfg)                 # o endereço que a pessoa configurou (WSL, outra porta)
         dup = setup.docker_available()
         _PREREQ.update(at=time.time(), value={"docker": dup,
                                               "docker_state": setup.docker_state(up=dup),
                                               "lmstudio": up,
-                                              "lmstudio_state": setup.lmstudio_state(up=up)})
+                                              "lmstudio_state": setup.lmstudio_state(up=up, cfg=cfg)})
     return _PREREQ["value"]
 
 
@@ -417,7 +417,7 @@ def state(brain) -> dict:
         perm = perms.status(inst)
     except Exception:  # noqa: BLE001
         perm = {"static": "missing", "local": "missing"}
-    pre = _prereqs()
+    pre = _prereqs(cfg)
     plan_goals = len(brain.plan.goals) if getattr(brain, "plan", None) else 0
     from . import watch as _watch
     try:

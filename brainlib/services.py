@@ -73,6 +73,11 @@ def compose_argv(root: Path, mode: str, *, services_dir: Path | None = None,
             args += ["--env-file", str(env)]
         args += ["-f", str(services / "compose.yaml"), "-f", str(services / "compose.full.yaml")]
     else:
+        # embed não usa o .env de LLM, mas o container lê a porta da API de config/hindsight.env
+        # (HINDSIGHT_API_PORT, quando o reparo trocou a porta). Sem isso o watchdog recriaria na 8888.
+        hs = Path(env_file) if env_file is not None else Path(root) / "config" / "hindsight.env"
+        if hs.name == "hindsight.env" and hs.is_file():
+            args += ["--env-file", str(hs)]
         args += ["-f", str(services / "compose.yaml")]
     args += ["up", "-d"]
     return args
@@ -120,12 +125,15 @@ def _get(url: str, timeout: float = 3) -> bool:
         return False
 
 
-def _default_probes() -> dict:
+def _default_probes(inst=None) -> dict:
+    """Sondas reais. Hindsight e LM Studio usam o endereço da instância (porta remapeada, WSL)."""
     from . import setup
+    cfg = inst.cfg if inst is not None else None
+    base = str(((cfg or {}).get("memory") or {}).get("url") or "http://localhost:8888").rstrip("/")
     return {
-        "lmstudio": setup.lmstudio_up,
+        "lmstudio": lambda: setup.lmstudio_up(cfg),
         "docker": setup.docker_available,
-        "hindsight": lambda: _get("http://127.0.0.1:8888/health"),
+        "hindsight": lambda: _get(base + "/health"),
         "decider": lambda: _get(decider.HOST_URL + "/health") or _get(decider.HOST_URL + "/v1/models"),
     }
 
@@ -174,7 +182,7 @@ def ensure(inst, *, reason: str = "cli", install: bool = False, probes=None, run
                                    "detail": "instância temporária — não religa"})
         _log(inst, "scratch — pulando")
         return row
-    probes = probes or _default_probes()
+    probes = probes or _default_probes(inst)
     if run is None:
         run = decider._default_run
     deps: dict[str, dict] = {}
@@ -490,7 +498,7 @@ def sync_server(inst, *, run=None, probes=None, sleep=time.sleep, waits: int = 2
 def _sync_server(inst, *, run, probes, sleep, waits: int, pause: float, verify_llm) -> dict | None:
     mem = inst.cfg["memory"]
     run = run or decider._default_run
-    probes = probes or _default_probes()
+    probes = probes or _default_probes(inst)
     from . import config, providers
     from .core import Brain
     changed_env: list[str] = []

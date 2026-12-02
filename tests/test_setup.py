@@ -211,7 +211,9 @@ class RunTests(unittest.TestCase):
                     mock.patch.object(setup, "hindsight_health", return_value={"status": "ok"}), \
                     mock.patch.object(setup, "compose_up", return_value=True), \
                     mock.patch.object(setup, "wait_hindsight", return_value=True), \
-                    mock.patch.object(memory, "setup", side_effect=lambda bb: ["brain"]):
+                    mock.patch.object(memory, "setup", side_effect=lambda bb: ["brain"]), \
+                    mock.patch("brainlib.memory_heal.verify_roundtrip",
+                               return_value={"ok": True, "code": "", "message": "memória pronta: guardou e encontrou o documento de teste"}):
                 final = setup.configure_memory(b, {"mode": "full", "provider": "anthropic", "key": "sk-1",
                                                    "emb_key": "fw-1", "reranker": "fireworks", "consent": True})
             self.assertEqual(final, "full")
@@ -505,7 +507,7 @@ class LmStudioTests(unittest.TestCase):
                                       return_value={"lmstudio": hashlib.sha256(b"#!/bin/sh\n").hexdigest()}):
                 # 1ª leitura (antes do server start) falsa, demais verdadeiras:
                 ups = iter([False, True, True, True])
-                with mock.patch.object(setup, "lmstudio_up", side_effect=lambda: next(ups, True)):
+                with mock.patch.object(setup, "lmstudio_up", side_effect=lambda *a, **k: next(ups, True)):
                     ui = ScriptedUI([])
                     ok = setup.lmstudio_ensure(ui, run=fake_run, which=lambda c: None)
             self.assertTrue(ok, ui.said)
@@ -535,7 +537,7 @@ class LmStudioTests(unittest.TestCase):
                     mock.patch.object(setup, "_LMS_APP_DIRS", ()):
                 # 1ª leitura (antes do server start) falsa, demais verdadeiras:
                 ups = iter([False, True, True])
-                with mock.patch.object(setup, "lmstudio_up", side_effect=lambda: next(ups, True)):
+                with mock.patch.object(setup, "lmstudio_up", side_effect=lambda *a, **k: next(ups, True)):
                     ui = ScriptedUI([])
                     ok = setup.lmstudio_ensure(ui, run=run_rec, which=lambda c: str(lms) if c == "lms" else None)
             self.assertTrue(ok, ui.said)
@@ -604,7 +606,7 @@ class LmStudioTests(unittest.TestCase):
             b = _brain(Path(td))
             order: list = []
 
-            def up() -> bool:
+            def up(*_a, **_k) -> bool:
                 return "ensure" in order                              # o ensure resolve; depois é True
 
             with mock.patch.object(setup, "docker_available", return_value=True), \
@@ -614,8 +616,10 @@ class LmStudioTests(unittest.TestCase):
                     mock.patch.object(setup, "wait_hindsight", return_value=True), \
                     mock.patch.object(setup, "lmstudio_up", side_effect=up), \
                     mock.patch.object(setup, "lmstudio_ensure",
-                                      side_effect=lambda ui_, model="": order.append("ensure") or True), \
+                                      side_effect=lambda ui_, model="", **_k: order.append("ensure") or True), \
                     mock.patch.object(setup, "_run", return_value=(0, "sync ok")), \
+                    mock.patch("brainlib.memory_heal.verify_roundtrip",
+                               return_value={"ok": True, "code": "", "message": "memória pronta: guardou e encontrou o documento de teste"}), \
                     mock.patch.object(memory, "setup", side_effect=lambda bb: ["brain"]):
                 ui = ScriptedUI([])
                 setup._run_memoria(b, ui, mode_hint="embed")
@@ -645,7 +649,7 @@ class FullLocalEmbeddingsTests(unittest.TestCase):
                 mock.patch.object(setup, "wait_hindsight", return_value=True), \
                 mock.patch.object(setup, "lmstudio_up", return_value=lms_up), \
                 mock.patch.object(setup, "lmstudio_ensure",
-                                  side_effect=lambda ui_, model="": calls.append("ensure") or ensure), \
+                                  side_effect=lambda ui_, model="", **_k: calls.append("ensure") or ensure), \
                 mock.patch.object(memory, "setup", side_effect=lambda bb: ["brain"]), \
                 mock.patch.object(memory, "client"):
             try:
@@ -662,8 +666,9 @@ class FullLocalEmbeddingsTests(unittest.TestCase):
             self.assertIsNotNone(err)                            # o job não termina em sucesso
             self.assertEqual(calls, ["ensure"])                  # tentou subir o LM Studio; o compose nunca rodou
             said = "\n".join(ui.said)
-            self.assertIn("volte ao passo Memória", said)
+            self.assertIn("modelo de embeddings", said)
             self.assertIn("Nada foi recriado", said)
+            self.assertNotIn("docker ", said)
             self.assertNotEqual(memory.mode(config.load(b.inst.root).cfg["memory"]), "full")   # modo não gravado
 
     def test_container_ja_no_ar_e_sem_mudanca_de_env_nao_exige_o_pre_voo(self):
@@ -931,6 +936,8 @@ class DockerEnsureTests(unittest.TestCase):
                                       side_effect=lambda *a, **k: order.append("compose") or True), \
                     mock.patch.object(setup, "wait_hindsight", return_value=True), \
                     mock.patch.object(setup, "_run", return_value=(0, "sync ok")), \
+                    mock.patch("brainlib.memory_heal.verify_roundtrip",
+                               return_value={"ok": True, "code": "", "message": "memória pronta: guardou e encontrou o documento de teste"}), \
                     mock.patch.object(memory, "setup", side_effect=lambda bb: ["brain"]):
                 ui = ScriptedUI([])
                 setup._run_memoria(b, ui, mode_hint="embed")

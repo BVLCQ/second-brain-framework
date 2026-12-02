@@ -963,3 +963,8 @@ classificador), recuperação temporal real (datas do mundo), CLI/MCP/TUI que es
     **REVOGADA em 2026-11-18 (v2.25.0)** — memória de agente é concern do próprio
     agente; o banco `hermes` não existe mais e o plano `memory-harness-wizard.md`
     foi removido. O cérebro registra só o canal de leitura (`brain harness connect`).
+12. **Memória de equipe não é um banco deste Brain** (2026-12-01). O plano
+    `guides/plans/archive/team-memory.md` foi aposentado. O Brain não cria um banco de
+    time, nem uma porta para publicá-lo. Quando existir um sistema de time, o
+    Brain lê dele e contribui no formato que ele definir. Nada pessoal sobe; um
+    fato de trabalho é separado de um fato sobre a pessoa.

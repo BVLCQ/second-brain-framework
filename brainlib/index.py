@@ -11,7 +11,10 @@ cai no caminho que já existia (refold).
 """
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows nativo não é alvo; o ponto de entrada pede o WSL2
+    fcntl = None
 import json
 import re
 import sqlite3
@@ -110,10 +113,12 @@ def _update_lock(inst):
     d.mkdir(parents=True, exist_ok=True)
     fh = open(d / LOCK_NAME, "w")
     try:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(fh, fcntl.LOCK_EX)
         yield
     finally:
-        fcntl.flock(fh, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(fh, fcntl.LOCK_UN)
         fh.close()
 
 

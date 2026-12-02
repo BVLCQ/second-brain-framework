@@ -1,4 +1,5 @@
-# CI — a suíte nos runners hospedados do GitHub (`ubuntu-24.04`, máquina nova para cada job).
+# CI — a suíte nos runners hospedados do GitHub (`ubuntu-24.04` e `macos-latest`, máquina nova
+# para cada job).
 # O repositório é público, e nele os runners padrão do GitHub são gratuitos: não há minuto a poupar.
 #
 # pull_request roda a SUÍTE, que executa o código do PR, em Python 3.11–3.14 — para PR de fork
@@ -14,7 +15,8 @@
 # e o status `data-gate (status)` do outro workflow.
 #
 # Nenhum job em runner próprio: quem abre o PR escolhe onde o job roda — num repositório público
-# isso entrega a máquina do mantenedor a qualquer fork. `tests/test_ci_hardening.py` trava isso.
+# isso entrega a máquina do mantenedor a qualquer fork. `tests/test_ci_hardening.py` trava isso:
+# só `ubuntu-24.04` e `macos-latest`, os dois hospedados pelo GitHub.
 #
 # Sem actions em JavaScript (nenhum checkout@v4): o checkout é git puro com o token do job, e a
 # imagem `python:` oficial já traz git. O que ela não traz é o `node`, que os testes do painel
@@ -93,3 +95,54 @@ jobs:
           GITHUB_TOKEN: ""
         # os mesmos testes, repartidos por classe entre um worker por CPU (scripts/dev/run_tests.py)
         run: python scripts/dev/run_tests.py
+
+  tests-macos:
+    name: tests (macos)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout (git puro, com o token do job)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init -q
+          git config http.extraheader "AUTHORIZATION: basic $(printf '%s' "x-access-token:$GITHUB_TOKEN" | python3 -c 'import sys,base64; sys.stdout.write(base64.b64encode(sys.stdin.buffer.read()).decode())')"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --depth=1 --no-tags origin "+$GITHUB_SHA:refs/remotes/origin/ci"
+          git checkout -q --force refs/remotes/origin/ci
+          git config --unset http.extraheader
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "HEAD não é GITHUB_SHA"; exit 1; }
+      - name: Identidade do git (testes criam repos falsos e commitam)
+        run: |
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "CI"
+      - name: Python 3.11 ou mais novo
+        run: |
+          python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'
+          python3 --version
+      - name: TUI opcional (hashes travados) — ativa os testes do cockpit
+        run: |
+          python3 -m venv "$HOME/venv"
+          "$HOME/venv/bin/pip" install --no-cache-dir --require-hashes -r requirements-tui.txt
+          echo "$HOME/venv/bin" >> "$GITHUB_PATH"
+      - name: Node (os testes do painel avaliam o JavaScript)
+        run: |
+          ARCH="$(uname -m)"
+          case "$ARCH" in arm64) N=arm64 ;; x86_64) N=x64 ;; *) echo "arquitetura sem build do node: $ARCH"; exit 1 ;; esac
+          V=v22.23.1
+          F="node-$V-darwin-$N.tar.gz"
+          curl -fsSL -m 120 "https://nodejs.org/dist/$V/$F" -o "/tmp/$F"
+          case "$N" in
+            arm64) SUM=ef28d8fab2c0e4314522d4bb1b7173270aa3937e93b92cb7de79c112ac1fa953 ;;
+            x64) SUM=b8da981b8a0b1241b70249204916da76c63573ddf5814dbd2d1e41069105cb81 ;;
+          esac
+          printf '%s  %s\n' "$SUM" "$F" > /tmp/node-shasums
+          (cd /tmp && shasum -a 256 -c node-shasums)
+          mkdir -p "$HOME/node"
+          tar -xzf "/tmp/$F" -C "$HOME/node" --strip-components=1
+          echo "$HOME/node/bin" >> "$GITHUB_PATH"
+          "$HOME/node/bin/node" --version
+      - name: unittest discover em paralelo (todos os arquivos de tests/, sem rede)
+        env:
+          GITHUB_TOKEN: ""
+        run: python3 scripts/dev/run_tests.py

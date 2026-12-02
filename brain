@@ -16,6 +16,12 @@ if sys.version_info < (3, 11) and not os.environ.get("BRAIN_MISE_REEXEC"):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from brainlib.platform_entry import refuse_native_windows  # noqa: E402
+
+_win = refuse_native_windows()
+if _win:
+    raise SystemExit(_win)
+
 from brainlib.cli import main  # noqa: E402
 
 if __name__ == "__main__":

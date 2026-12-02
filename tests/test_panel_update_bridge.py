@@ -49,6 +49,20 @@ def _make_inst(root: Path) -> config.Instance:
     return inst
 
 
+def _ping_ok(port: int, token: str) -> bool:
+    """Ping autenticado sem proxy e sem efeito colateral (não mexe no registro da ponte)."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/ping",
+        headers={"Host": f"127.0.0.1:{port}", "X-Brain-Token": token},
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=2.0) as resp:
+            return resp.status == 200 and json.loads(resp.read().decode("utf-8")).get("ok") is True
+    except Exception:  # noqa: BLE001 — ainda subindo: o laço tenta de novo
+        return False
+
+
 class PanelUpdateBridgeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -289,11 +303,15 @@ class PanelUpdateBridgeTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"BRAIN_SERVE_TOKEN": preset}):
                 t = threading.Thread(target=_run, daemon=True)
                 t.start()
-                deadline = time.monotonic() + 5.0
+                deadline = time.monotonic() + 20.0
+                # live_panel_url tem ping de 0.5 s e apaga o registro se falhar: lento no runner do macOS.
+                # Aqui espera um ping autenticado (ponte de pé) e lê a URL que a ponte gravou.
                 live_url = None
                 while time.monotonic() < deadline:
-                    live_url = serve.live_panel_url(inst2)
-                    if live_url and getattr(serve._Handler.state, "httpd", None) is not None:
+                    st = serve._Handler.state
+                    if st is not None and getattr(st, "httpd", None) is not None \
+                            and serve.live_url_file(inst2).exists() and _ping_ok(st.port, preset):
+                        live_url = json.loads(serve.live_url_file(inst2).read_text(encoding="utf-8"))["url"]
                         break
                     time.sleep(0.05)
                 self.assertIsNotNone(live_url)
