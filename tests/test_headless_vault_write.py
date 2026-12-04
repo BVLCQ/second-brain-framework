@@ -117,8 +117,14 @@ class ShellReadTests(unittest.TestCase):
             self.assertIn(f"Bash(*{reader} ~/.ssh/*)", dis)
         self.assertIn("Read(/config/.env)", dis)
 
-    def test_interactive_session_keeps_its_broad_denies(self):
-        self.assertIn("Bash(*head *)", perms.static_settings()["permissions"]["deny"])
+    def test_project_settings_do_not_deny_head(self):
+        """O `.claude/settings.json` do projeto também é lido pela rodada ⚡ e pelo noturno: uma negação ampla de
+        `head` ali vence o allow do headless (a sonda real negou `head -c 50 AGENTS.md`)."""
+        committed = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        deny = committed["permissions"]["deny"]
+        self.assertFalse([r for r in deny if r.startswith("Bash(*head ") and "/" not in r and ".env" not in r], deny)
+        self.assertIn("Bash(*head *.env*)", deny)           # segredo segue negado por caminho
+        self.assertIn("Bash(*less *)", deny)                # o resto das negações amplas fica
 
 
 class NightlySettingsTests(unittest.TestCase):

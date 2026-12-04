@@ -43,8 +43,10 @@ class StaticSettingsTest(unittest.TestCase):
             self.assertTrue(any(f"Bash(*{reader} " in rule and ".env" in rule for rule in deny), reader)
             self.assertTrue(any(f"Bash(*{reader} " in rule and ".ssh" in rule for rule in deny), reader)
             self.assertTrue(any(f"Bash(*{reader} " in rule and ".aws" in rule for rule in deny), reader)
-        for broad in ("Bash(*head *)", "Bash(*less *)", "Bash(*python*)"):
+        for broad in ("Bash(*less *)", "Bash(*python*)"):
             self.assertIn(broad, deny)
+        # `head` sem negação ampla: este arquivo vale nas rodadas ⚡ e no noturno, e deny vence o allow do agente
+        self.assertNotIn("Bash(*head *)", deny)
         fs = settings["sandbox"]["filesystem"]
         self.assertTrue(settings["sandbox"]["enabled"])
         self.assertIn("config/.env", fs["denyRead"])

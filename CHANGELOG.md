@@ -1,3 +1,10 @@
+## 2.66.1 — O `head` volta a funcionar nas ações ⚡ e no noturno
+
+> Resumo: O agente das ações ⚡ e do noturno ainda tinha o `head` negado, mesmo liberado. A negação vinha do `.claude/settings.json` do projeto, que essas rodadas também leem, e uma negação ali vence qualquer liberação.
+
+- **Sem negação ampla de `head`.** A regra `Bash(*head *)` da sessão interativa entrava em toda rodada headless pelo arquivo do projeto e negava `head -c 50 AGENTS.md`, `./brain --help | head` e `fold … | head`, comandos que a 2.66.0 tinha liberado. Uma sonda de verdade com o `claude` confirmou. A regra saiu. Ler segredo com `head` segue negado pelo caminho (`config/.env`, `~/.ssh`, `~/.aws`…) e pelo sandbox. `less` e `python` seguem negados em qualquer caminho.
+- **Testes.** O `.claude/settings.json` versionado não nega `head` de forma ampla e segue negando o segredo por caminho.
+
 ## 2.66.0 — O agente das ações ⚡ e do noturno volta a processar a inbox
 
 > Resumo: O `u` (atualizar) e o `d` (processar a inbox) rodavam, não gravavam nada e terminavam com uma pergunta ("a ferramenta Write está desativada"). O agente agora escreve em todo o `vault/` (menos o livro-razão, que segue só pelo `./brain`) e lê em shell o que a leitura comum não alcança.

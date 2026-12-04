@@ -2,7 +2,8 @@
 
 O arquivo versionado libera só `./brain`, `git status`/`diff`/`log`, `ls`, `rg` e leitura (Read, Glob, Grep).
 Bash solto, Edit, Write e rede não entram. Segredo (config/.env, ~/.ssh, ~/.aws) não depende de um padrão de `cat`:
-head, less e python também são negados, e o sandbox recusa esses caminhos no filesystem.
+head, tail, less e python também são negados nesses caminhos (less e python em qualquer caminho), e o sandbox recusa
+esses caminhos no filesystem.
 Duas camadas, ambas lidas pelo Claude Code sem nenhum passo manual:
 
 * `.claude/settings.json` (git, genérico): allow estreito + os limites duros da Constituição em `deny` + sandbox.
@@ -53,7 +54,9 @@ DENY = [
     "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gh/hosts.yml)",
     "Read(~/.netrc)", "Read(~/.gnupg/**)",
     *_bash_secret_denies(),
-    "Bash(*head *)", "Bash(*less *)", "Bash(*python*)",
+    # `head` não tem negação ampla: o agente headless lê com ele (e este arquivo vale também nas rodadas ⚡ e no
+    # noturno, onde deny vence allow). Segredo por `head` segue negado por caminho, acima, e pelo sandbox.
+    "Bash(*less *)", "Bash(*python*)",
     "Bash(rg --pre*)", "Bash(rg *--pre*)", "Bash(rg --pre-glob*)",
     "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)", "Bash(git push * -f*)",
     "Bash(*--no-verify*)",                   # porta 5: nunca force, nunca --no-verify

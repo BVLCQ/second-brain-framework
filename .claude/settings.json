@@ -146,7 +146,6 @@
       "Bash(*rg */.netrc*)",
       "Bash(*rg ~/.gnupg/*)",
       "Bash(*rg */.gnupg/*)",
-      "Bash(*head *)",
       "Bash(*less *)",
       "Bash(*python*)",
       "Bash(rg --pre*)",

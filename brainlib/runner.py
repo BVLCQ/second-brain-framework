@@ -46,8 +46,6 @@ HEADLESS_TOOLS = ["Read", "Grep", "Glob", "Bash(./brain *)", "Bash(./brain)", *H
 # Negadas no argv do claude headless (vencem allow do usuário). Edit/Write NÃO entram aqui: um deny solto venceria o
 # allow do vault (deny vence allow); fora do vault, `dontAsk` já recusa o que não foi liberado.
 HEADLESS_DENY_TOOLS = ["NotebookEdit", "WebFetch", "WebSearch", "Task"]
-# Negações amplas da sessão interativa que travariam a leitura liberada acima (o segredo segue negado por caminho).
-HEADLESS_DENY_SKIP = frozenset({"Bash(*head *)"})
 # Negações extras de ambiente no headless para o filho não limpar BRAIN_AGENT nem inspecionar o env.
 HEADLESS_ENV_DENIES: tuple[str, ...] = (
     "Bash(env *)",
@@ -166,14 +164,12 @@ def ledger_write_denies(vault) -> list[str]:
 
 
 def disallowed_tools(cfg: dict, vault=None) -> list[str]:
-    """Regras de negação para `--disallowedTools`: limites da Constituição (`perms.DENY`, menos as negações amplas
-    que travariam a leitura do headless) + o livro-razão + bloqueio de manipulação de ambiente (`BRAIN_AGENT`) +
+    """Regras de negação para `--disallowedTools`: limites da Constituição (`perms.DENY`) + o livro-razão + bloqueio de manipulação de ambiente (`BRAIN_AGENT`) +
     ferramentas MCP de escrita externa dos conectores padrão não liberadas explicitamente pela porta `oppdrive`."""
     from . import perms
     door = set(door_allow(cfg))
     mcp_deny = [pat for pat in MCP_WRITE_DENY_PATTERNS if not any(fnmatch.fnmatchcase(d, pat) for d in door)]
-    base = [r for r in perms.DENY if r not in HEADLESS_DENY_SKIP]
-    return [*HEADLESS_DENY_TOOLS, *base, *ledger_write_denies(vault), *HEADLESS_ENV_DENIES,
+    return [*HEADLESS_DENY_TOOLS, *perms.DENY, *ledger_write_denies(vault), *HEADLESS_ENV_DENIES,
             *WATCH_MUTATION_DENIES, *mcp_deny]
 
 
@@ -216,7 +212,7 @@ def headless_settings(inst=None) -> dict:
             "deny": [
                 *HEADLESS_DENY_TOOLS,
                 *guarded,
-                *[r for r in perms.DENY if r not in HEADLESS_DENY_SKIP],
+                *perms.DENY,
                 *ledger_write_denies(vault),
                 *HEADLESS_ENV_DENIES,
             ],
