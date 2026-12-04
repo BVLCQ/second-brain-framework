@@ -199,7 +199,7 @@ def _agent_name(cfg: dict) -> str | None:
 
 
 def agent_argv(cfg: dict, prompt: str, run_id: str | None = None, extra_allow: list[str] | None = None,
-               *, allow_bypass: bool = False) -> list[str] | None:
+               *, allow_bypass: bool = False, vault=None) -> list[str] | None:
     """Comando headless do agente configurado ([runner] em brain.toml), com o prompt dado. `run_id` entra no prompt.
 
     Painel e TUI chamam sem `allow_bypass` (padrão OFF): `--force`, `--full-auto`, `--dangerously-skip-permissions`
@@ -215,19 +215,21 @@ def agent_argv(cfg: dict, prompt: str, run_id: str | None = None, extra_allow: l
         return None
     argv = runner.strip_bypass([p.replace("{prompt}", full) for p in runner.PRESETS[name]], allow_bypass=allow_bypass)
     if name == "claude":
-        disallowed = runner.disallowed_tools(cfg)
+        disallowed = runner.disallowed_tools(cfg, vault=vault)
         flags = _claude_flags(cfg) + (["--disallowedTools", *disallowed] if disallowed else [])
         argv[3:3] = flags                  # antes de --allowedTools (variádico): as opções não viram nome de ferramenta
         argv += runner.filtered_mcp_allow(cfg, include_tui=True, extra=extra_allow)
+        argv += runner.vault_write_rules(vault)   # escreve em todo o vault (menos o ledger): artefato, lote, snapshot
     return argv
 
 
-def resume_argv(cfg: dict, session_id: str, prompt: str, extra_allow: list[str] | None = None, run_id: str | None = None) -> list[str] | None:
+def resume_argv(cfg: dict, session_id: str, prompt: str, extra_allow: list[str] | None = None, run_id: str | None = None,
+                *, vault=None) -> list[str] | None:
     """Retoma a MESMA sessão do agente (`claude -p --resume <id>`) com o prompt e o allowlist atualizado.
     Agente sem resume conhecido (outros presets, comando próprio) → None: a fila de reserva (ASK respondida) assume."""
     if not session_id or _agent_name(cfg) != "claude":
         return None
-    argv = agent_argv(cfg, prompt, run_id, extra_allow)
+    argv = agent_argv(cfg, prompt, run_id, extra_allow, vault=vault)
     return None if argv is None else [*argv[:3], "--resume", session_id, *argv[3:]]
 
 

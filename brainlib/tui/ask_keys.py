@@ -228,7 +228,8 @@ class AskKeys:
                   + "Aplique (passo 0) e continue de onde parou.").strip()
         extra = resume_extra_rules(answered)
         run_id = bridge.new_run_id()
-        argv = bridge.resume_argv(self.inst.cfg, self.last_run.session_id, prompt, extra, run_id)
+        argv = bridge.resume_argv(self.inst.cfg, self.last_run.session_id, prompt, extra, run_id,
+                                  vault=self.inst.vault)
         if argv is None:
             self.log_line("este agente não retoma sessão: as respostas ficam na fila (passo 0 do próximo /update ou ⚡)", "yellow")
             return

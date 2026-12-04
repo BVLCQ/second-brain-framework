@@ -1902,7 +1902,7 @@ class BrainApp(ConfigKeys, AskKeys, FeedbackKeys, PortfolioKeys, App):
     # ── agente ⚡ ──────────────────────────────────────────────────────────
     def ask_agent(self, title: str, bullets: list[str], prompt: str) -> None:
         run_id = bridge.new_run_id()
-        argv = bridge.agent_argv(self.inst.cfg, prompt, run_id)
+        argv = bridge.agent_argv(self.inst.cfg, prompt, run_id, vault=self.inst.vault)
 
         def done(choice) -> None:
             if choice == "run":

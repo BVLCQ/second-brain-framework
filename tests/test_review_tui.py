@@ -108,7 +108,8 @@ class PermissionRulesTest(unittest.TestCase):
     def test_resume_never_passes_external_write_to_allowed_tools(self):
         from brainlib.tui.ask_keys import ALLOW_YES, AskKeys
         app = AskKeys()
-        app.inst = mock.Mock(cfg=config.DEFAULTS | {"runner": {**config.DEFAULTS["runner"], "agent": "claude"}})
+        app.inst = mock.Mock(cfg=config.DEFAULTS | {"runner": {**config.DEFAULTS["runner"], "agent": "claude"}},
+                             vault=Path("/nao-existe/vault"))
         app.last_run = bridge.RunInfo(id="run-1", session_id="sess-1")
         app.log_line = lambda *a, **k: None
         seen = {}
@@ -125,6 +126,7 @@ class PermissionRulesTest(unittest.TestCase):
         argv = seen["argv"]
         self.assertIn("mcp__x__list_files", argv)
         self.assertNotIn("mcp__slack__slack_send_message", argv)
+        self.assertIn("Write(//nao-existe/vault/**)", argv)          # a retomada escreve no vault como a rodada
 
 
 async def _noop():

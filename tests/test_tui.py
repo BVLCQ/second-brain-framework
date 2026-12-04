@@ -788,8 +788,8 @@ class TuiTest(unittest.IsolatedAsyncioTestCase):
         script = Path(self.tmp.name) / "fake_resume.py"
         script.write_text("import sys\nprint('retomado:', sys.argv[1][:200])\n", encoding="utf-8")
 
-        def fake(cfg, session_id, prompt, extra=None, run_id=None):
-            calls.append({"session": session_id, "prompt": prompt, "extra": extra, "run": run_id})
+        def fake(cfg, session_id, prompt, extra=None, run_id=None, *, vault=None):
+            calls.append({"session": session_id, "prompt": prompt, "extra": extra, "run": run_id, "vault": vault})
             return [sys.executable, str(script), prompt]
         return calls, mock.patch.object(bridge, "resume_argv", side_effect=fake)
 

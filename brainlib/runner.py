@@ -35,11 +35,19 @@ INTERACTIVE_BASH = [
     "Bash(rg*)",
 ]
 CLAUDE_TOOLS = [*INTERACTIVE_BASH, "Read", "Glob", "Grep"]
-# Ferramentas nativas dos presets headless (noturno e ações ⚡): leitura + `./brain` apenas, sem Bash irrestrito
-# nem Edit/Write/NotebookEdit/WebFetch/WebSearch/Task. MCP não entra aqui: leitura vai em [runner].allow, escrita só pelas portas.
-HEADLESS_TOOLS = ["Read", "Grep", "Glob", "Bash(./brain *)", "Bash(./brain)"]
-# Negadas no argv do claude noturno (vencem allow do usuário). Bash fica só no allow estreito (`./brain`).
-HEADLESS_DENY_TOOLS = ["Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task"]
+# Leitura em shell que o pipeline usa (fatiar transcrição de uma linha só, `--help | head`). Nenhum escreve nem
+# executa outro programa; leitura de segredo por eles segue negada em `perms._SECRET_READERS`.
+HEADLESS_READ_BASH = ["Bash(ls)", "Bash(ls *)", "Bash(cat *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)",
+                      "Bash(fold *)", "Bash(cut *)"]
+# Ferramentas nativas dos presets headless (noturno e ações ⚡): leitura + `./brain` + a leitura em shell acima, sem
+# Bash irrestrito. A escrita de arquivo entra por `vault_write_rules` (todo o vault/, menos o livro-razão), nunca solta.
+# MCP não entra aqui: leitura vai em [runner].allow, escrita só pelas portas.
+HEADLESS_TOOLS = ["Read", "Grep", "Glob", "Bash(./brain *)", "Bash(./brain)", *HEADLESS_READ_BASH]
+# Negadas no argv do claude headless (vencem allow do usuário). Edit/Write NÃO entram aqui: um deny solto venceria o
+# allow do vault (deny vence allow); fora do vault, `dontAsk` já recusa o que não foi liberado.
+HEADLESS_DENY_TOOLS = ["NotebookEdit", "WebFetch", "WebSearch", "Task"]
+# Negações amplas da sessão interativa que travariam a leitura liberada acima (o segredo segue negado por caminho).
+HEADLESS_DENY_SKIP = frozenset({"Bash(*head *)"})
 # Negações extras de ambiente no headless para o filho não limpar BRAIN_AGENT nem inspecionar o env.
 HEADLESS_ENV_DENIES: tuple[str, ...] = (
     "Bash(env *)",
@@ -130,14 +138,43 @@ def filtered_mcp_allow(cfg: dict, *, include_tui: bool = False, extra: list[str]
     return out
 
 
-def disallowed_tools(cfg: dict) -> list[str]:
-    """Regras de negação para `--disallowedTools`: limites da Constituição (`perms.DENY`) + bloqueio de manipulação
-    de ambiente (`BRAIN_AGENT`) + ferramentas MCP de escrita externa dos conectores padrão não liberadas
-    explicitamente pela porta `oppdrive` (`door_allow`)."""
+def _vault_dirs(path) -> list[str]:
+    """Uma pasta como o agente pode chegar a ela: o caminho dado e o resolvido (symlink), em POSIX, sem repetir."""
+    out: list[str] = []
+    for p in (Path(path).absolute(), Path(path).resolve()):
+        s = p.as_posix().rstrip("/")
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def vault_write_rules(vault) -> list[str]:
+    """Escrita do agente headless (noturno e ações ⚡): TODO o vault/ — artefato em PROCESSED, lote e snapshot em
+    RAW/inbox/.tmp, notas em FRESH/notes. Caminho absoluto (`//…`), para não depender de onde o Claude Code ancora
+    `/…`. O livro-razão fica de fora por `ledger_write_denies`: ele só se escreve via `./brain`."""
+    if vault is None:
+        return []
+    return [f"{tool}(/{d}/**)" for d in _vault_dirs(vault) for tool in ("Edit", "Write")]
+
+
+def ledger_write_denies(vault) -> list[str]:
+    """O livro-razão é a única pasta do vault que o agente não escreve direto: o `./brain` valida cada evento e
+    aplica a recusa do noturno (dono, aprovação, envio). Escrever o jsonl na mão contornaria os dois."""
+    if vault is None:
+        return []
+    return [f"{tool}(/{d}/PROCESSED/_ledger/**)" for d in _vault_dirs(vault) for tool in ("Edit", "Write")]
+
+
+def disallowed_tools(cfg: dict, vault=None) -> list[str]:
+    """Regras de negação para `--disallowedTools`: limites da Constituição (`perms.DENY`, menos as negações amplas
+    que travariam a leitura do headless) + o livro-razão + bloqueio de manipulação de ambiente (`BRAIN_AGENT`) +
+    ferramentas MCP de escrita externa dos conectores padrão não liberadas explicitamente pela porta `oppdrive`."""
     from . import perms
     door = set(door_allow(cfg))
     mcp_deny = [pat for pat in MCP_WRITE_DENY_PATTERNS if not any(fnmatch.fnmatchcase(d, pat) for d in door)]
-    return [*HEADLESS_DENY_TOOLS, *perms.DENY, *HEADLESS_ENV_DENIES, *WATCH_MUTATION_DENIES, *mcp_deny]
+    base = [r for r in perms.DENY if r not in HEADLESS_DENY_SKIP]
+    return [*HEADLESS_DENY_TOOLS, *base, *ledger_write_denies(vault), *HEADLESS_ENV_DENIES,
+            *WATCH_MUTATION_DENIES, *mcp_deny]
 
 
 def strip_bypass(argv: list[str], *, allow_bypass: bool = False) -> list[str]:
@@ -159,20 +196,28 @@ def _insert_before_tool_flags(argv: list[str], flags: list[str]) -> list[str]:
     return [*argv[:i], *flags, *argv[i:]]
 
 
-def headless_settings() -> dict:
-    """Configuração que o noturno grava e passa em `--settings`: não herda o allow do projeto nem `acceptEdits`."""
+_FRAMEWORK_GUARDED = ("config/**", ".claude/**", "services/**", "brain")
+
+
+def headless_settings(inst=None) -> dict:
+    """Configuração que o noturno grava e passa em `--settings`: não herda o allow do projeto nem `acceptEdits`.
+    Com a instância, libera a escrita em todo o vault (menos o livro-razão) e ancora as negações do framework em
+    caminho absoluto: o arquivo mora em vault/logs, e `/…` num settings é relativo a ele, não à raiz."""
     from . import perms
+    guarded = [f"{tool}(/{g})" for g in _FRAMEWORK_GUARDED for tool in ("Edit", "Write")]
+    if inst is not None:
+        guarded += [f"{tool}(/{d}/{g})" for d in _vault_dirs(inst.root) for g in _FRAMEWORK_GUARDED
+                    for tool in ("Edit", "Write")]
+    vault = inst.vault if inst is not None else None
     return {
         "permissions": {
             "defaultMode": "dontAsk",
-            "allow": list(HEADLESS_TOOLS),
+            "allow": [*HEADLESS_TOOLS, *vault_write_rules(vault)],
             "deny": [
                 *HEADLESS_DENY_TOOLS,
-                "Edit(/config/**)", "Write(/config/**)",
-                "Edit(/.claude/**)", "Write(/.claude/**)",
-                "Edit(/services/**)", "Write(/services/**)",
-                "Edit(/brain)", "Write(/brain)",
-                *perms.DENY,
+                *guarded,
+                *[r for r in perms.DENY if r not in HEADLESS_DENY_SKIP],
+                *ledger_write_denies(vault),
                 *HEADLESS_ENV_DENIES,
             ],
         },
@@ -182,11 +227,12 @@ def headless_settings() -> dict:
 def write_headless_settings(inst) -> Path:
     """Arquivo restrito da rodada headless (vault/logs, fora do git). O projeto não entra nessa fonte."""
     path = inst.logs / "claude-headless-settings.json"
-    util.atomic_write(path, json.dumps(headless_settings(), ensure_ascii=False, indent=2) + "\n")
+    util.atomic_write(path, json.dumps(headless_settings(inst), ensure_ascii=False, indent=2) + "\n")
     return path
 
 
-def preset_argv(name: str, cfg: dict, prompt: str, *, night: bool = True, allow_bypass: bool = False) -> list[str] | None:
+def preset_argv(name: str, cfg: dict, prompt: str, *, night: bool = True, allow_bypass: bool = False,
+                vault=None) -> list[str] | None:
     """argv do preset `name` com `prompt`, ou None sem binário no PATH. claude ganha --model, --disallowedTools e as regras MCP.
     Flags de bypass só permanecem com `allow_bypass=True` (padrão OFF). No noturno o claude ainda troca `acceptEdits`
     por `dontAsk` e isola a fonte (`--setting-sources user`), para o allow do projeto não valer."""
@@ -200,20 +246,21 @@ def preset_argv(name: str, cfg: dict, prompt: str, *, night: bool = True, allow_
         r = cfg["runner"]
         if r.get("model"):   # antes do --allowedTools (variádico): flag depois dele seria engolida
             argv = [argv[0], "--model", str(r["model"])] + argv[1:]
-        disallowed = list(disallowed_tools(cfg))
+        disallowed = list(disallowed_tools(cfg, vault=vault))
         if night:
             disallowed += [t for t in HEADLESS_DENY_TOOLS if t not in disallowed]
             # Não carrega a fonte `user`: o allow de lá (Bash solto) se soma ao do arquivo restrito.
         if disallowed:       # antes do --allowedTools (variádico)
             argv = _insert_before_tool_flags(argv, ["--disallowedTools", *disallowed])
         argv += filtered_mcp_allow(cfg, include_tui=False)
+        argv += vault_write_rules(vault)
     return argv
 
 
-def agent_candidates(cfg: dict, *, allow_bypass: bool = False) -> list[tuple[str, list[str]]]:
+def agent_candidates(cfg: dict, *, allow_bypass: bool = False, vault=None) -> list[tuple[str, list[str]]]:
     """(nome, argv) na ordem de tentativa. `command` próprio: só ele. auto: a AUTO_ORDER com binário.
     Escolhido: ele primeiro; com [runner].fallback, depois o resto da AUTO_ORDER com binário.
-    Bypass de fornecedor só com `allow_bypass=True`."""
+    Bypass de fornecedor só com `allow_bypass=True`. Com `vault`, o claude escreve em todo o vault (menos o ledger)."""
     r = cfg["runner"]
     prompt = NIGHT_PROMPT.format(base=r["prompt"])
     if r.get("command"):
@@ -223,11 +270,11 @@ def agent_candidates(cfg: dict, *, allow_bypass: bool = False) -> list[tuple[str
         return []
     names = list(AUTO_ORDER) if r["agent"] == "auto" else [r["agent"]] + (
         [n for n in AUTO_ORDER if n != r["agent"]] if r.get("fallback", True) else [])
-    return [(n, a) for n in names if (a := preset_argv(n, cfg, prompt, allow_bypass=allow_bypass))]
+    return [(n, a) for n in names if (a := preset_argv(n, cfg, prompt, allow_bypass=allow_bypass, vault=vault))]
 
 
-def agent_command(cfg: dict, *, allow_bypass: bool = False) -> list[str] | None:
-    c = agent_candidates(cfg, allow_bypass=allow_bypass)
+def agent_command(cfg: dict, *, allow_bypass: bool = False, vault=None) -> list[str] | None:
+    c = agent_candidates(cfg, allow_bypass=allow_bypass, vault=vault)
     return c[0][1] if c else None
 
 
@@ -346,7 +393,7 @@ def _nightly_unsupported(name: str) -> str | None:
 
 
 def run_agent(brain, ran: dict | None = None, run=None) -> str:
-    cands = agent_candidates(brain.inst.cfg)
+    cands = agent_candidates(brain.inst.cfg, vault=brain.inst.vault)
     if not cands:
         return "nenhum agente headless encontrado — inbox espera o primeiro chat do dia"
     env = {**os.environ, "BRAIN_NIGHTLY": "1", "BRAIN_AGENT": "1"}

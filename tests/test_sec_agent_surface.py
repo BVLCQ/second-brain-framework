@@ -79,8 +79,11 @@ class HeadlessIsolationTests(unittest.TestCase):
                 self.assertNotIn(bare, allowed)
             self.assertIn("Bash(./brain *)", allowed)
             disallowed = built[built.index("--disallowedTools") + 1:built.index("--allowedTools")]
-            for tool in ("Edit", "Write", "WebFetch"):
-                self.assertIn(tool, disallowed)
+            self.assertIn("WebFetch", disallowed)
+            # sem vault, nenhuma escrita liberada; Edit/Write soltos fora do deny para o allow do vault valer
+            self.assertFalse([t for t in allowed if t.startswith(("Edit(", "Write("))])
+            for tool in ("Edit", "Write"):
+                self.assertNotIn(tool, disallowed)
 
     def test_run_agent_writes_restrictive_settings_and_passes_them(self):
         with tempfile.TemporaryDirectory() as td:
@@ -106,8 +109,15 @@ class HeadlessIsolationTests(unittest.TestCase):
             for bare in (*BARE, "NotebookEdit"):
                 self.assertNotIn(bare, allow)
             self.assertIn("Bash(./brain *)", allow)
-            for tool in ("Edit", "Write", "WebFetch"):
-                self.assertIn(tool, deny)
+            self.assertIn("WebFetch", deny)
+            vault = b.inst.vault.resolve().as_posix()
+            root = b.inst.root.resolve().as_posix()
+            self.assertIn(f"Write(/{vault}/**)", allow)            # o noturno escreve em todo o vault…
+            self.assertIn(f"Edit(/{vault}/**)", allow)
+            self.assertIn(f"Write(/{vault}/PROCESSED/_ledger/**)", deny)   # …menos o livro-razão
+            self.assertIn(f"Edit(/{root}/config/**)", deny)           # framework negado em caminho absoluto
+            for tool in ("Edit", "Write"):
+                self.assertNotIn(tool, deny)
             self.assertEqual(data["permissions"]["defaultMode"], "dontAsk")
             # --settings fica antes da lista variádica de ferramentas
             self.assertLess(cmd.index("--settings"), cmd.index("--allowedTools"))

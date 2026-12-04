@@ -67,6 +67,10 @@ Para cada item da inbox (ignore `.keep.md`):
 > 3. Antes de transcrever, procure no Drive/Meet notas ou transcrição do Gemini do mesmo evento: se existirem, são a fonte primária.
 > 4. Trate como **reunião**: artefato com contexto, pontos com minuto `[mm:ss]`, decisões, ações, citações-chave. A transcrição completa vai para `PROCESSED/` como documento próprio, avisando que é automática.
 >
+> **Linha longa demais para o `Read`** (transcrição colada numa linha só, dezenas de KB): leia em fatias com
+> `fold -w 2000 "<arquivo>" | head -n 20`, depois `| tail -n +21 | head -n 20`, e assim por diante (`wc -c` dá o tamanho).
+> Nunca marque o item como ilegível por isso.
+>
 > **PDF:** `./brain pdf text <arquivo> [--pages 1-3]` devolve o texto por página (sem precisar de poppler; no macOS usa o PDFKit). Se vier vazio, o PDF é escaneado: `./brain pdf render <arquivo> --pages 1-3` gera PNGs que você lê como imagem. Nome com espaço ou acento: passe entre aspas, o arquivo no RAW não é renomeado.
 
 1. Arquive com `./brain raw archive "<arquivo>"` (sem argumento arquiva a inbox toda). O CLI move para
@@ -91,8 +95,8 @@ Para cada item da inbox (ignore `.keep.md`):
    no entregável errado, engana. O painel mostra no entregável só o que tem o campo.
 
 4. Extrações em lote (preferível quando houver várias). Escreva o lote com a ferramenta **Write** num arquivo
-   (`vault/RAW/inbox/.tmp/lote.json` ou o scratch do agente) e rode `./brain add --file <caminho>` — heredoc (`<<'JSON'`) e pipe
-   não passam no allowlist `Bash(./brain:*)` e a rodada fica negada. Conteúdo do arquivo:
+   **dentro do vault** (`vault/RAW/inbox/.tmp/lote.json`; fora do vault a escrita é negada) e rode
+   `./brain add --file <caminho>` — heredoc (`<<'JSON'`) não passa no allowlist e a rodada fica negada. Conteúdo do arquivo:
 
 ```
 [
@@ -106,7 +110,7 @@ Para cada item da inbox (ignore `.keep.md`):
 ]
 ```
 
-`./brain add --file vault/RAW/inbox/.tmp/lote.json` (apague o arquivo depois).
+`./brain add --file vault/RAW/inbox/.tmp/lote.json` (no próximo lote, sobrescreva o mesmo arquivo; `.tmp/` não é varrida).
 
 **Prazo de toda ação nova (`mine`/`waiting`) é decisão sua, não opcional** — o CLI recusa `action.opened` do agente sem
 `due`, a menos que traga `due_none_reason`:

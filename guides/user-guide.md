@@ -879,8 +879,10 @@ permissão negada) vira uma pergunta `ASK-####` no ledger, não uma linha que ro
 motivo, `R` retoma o agente na mesma sessão com as respostas (`claude -p --resume`). Ao responder a última pergunta de uma rodada, a TUI
 oferece retomar na hora; se não der (sessão expirada, outro agente), as respostas ficam na fila e o **passo 0** do próximo `/dump` ou
 `/update` as aplica. Quando uma rodada deixa algo para você, o log mostra "⚠ o agente deixou … · r resposta livre": `r` continua a
-conversa com um texto seu (sem sessão, vira nota para o próximo `/update`). O agente headless (noturno e ações ⚡) só lê (`Read`, `Grep`, `Glob`) e roda `./brain`, em modo que não
-aprova edição sozinho e sem herdar o allow do projeto. Bash solto, Edit, Write e WebFetch ficam de fora. Permissão negada de MCP vira uma pergunta com o comando exato;
+conversa com um texto seu (sem sessão, vira nota para o próximo `/update`). O agente headless (noturno e ações ⚡) lê (`Read`, `Grep`, `Glob`, `ls`, `cat`, `head`, `tail`, `wc`, `fold`,
+`cut`), roda `./brain` e escreve arquivos em todo o `vault/` — artefato em `PROCESSED/`, lote e snapshot em
+`RAW/inbox/.tmp/`, notas em `FRESH/notes/`. O livro-razão fica de fora (só `./brain` grava nele), e fora do vault nada
+é escrito. Roda sem herdar o allow do projeto. Bash solto, interpretador e WebFetch ficam de fora. Permissão negada de MCP vira uma pergunta com o comando exato;
 "liberar sempre" grava a regra (`brain agent allow`, em `[tui].agent_allow`, ou em `[runner].allow` para MCP de leitura). Ferramenta de
 **escrita** no mundo exterior (enviar, postar, criar, mover) nunca é liberada por ali: passa pelas portas (`/outbox`, `/publish`).
 
