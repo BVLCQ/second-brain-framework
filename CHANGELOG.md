@@ -1,3 +1,14 @@
+## 2.66.0 — O agente das ações ⚡ e do noturno volta a processar a inbox
+
+> Resumo: O `u` (atualizar) e o `d` (processar a inbox) rodavam, não gravavam nada e terminavam com uma pergunta ("a ferramenta Write está desativada"). O agente agora escreve em todo o `vault/` (menos o livro-razão, que segue só pelo `./brain`) e lê em shell o que a leitura comum não alcança.
+
+- **Escrita em todo o vault.** Desde a 2.38 (#101) o agente headless (ações ⚡ da TUI e do painel, retomada de pergunta e noturno) só podia ler e rodar `./brain`, mas o `/dump` e o `/update` pedem para escrever o artefato em `PROCESSED/`, o lote e o snapshot num arquivo e o brief em `FRESH/notes/`. A rodada lia a inbox, era barrada na primeira escrita e parava. Agora a escrita vale em qualquer pasta do `vault/`, em caminho absoluto (o vault fora da raiz e o vault por symlink entram). Fora do vault nada é escrito: o modo `dontAsk` recusa o que não foi liberado.
+- **O livro-razão continua fechado.** `vault/PROCESSED/_ledger/` fica negado para escrita direta: é o `./brain` que valida cada evento e recusa, no noturno, o que é do dono (aprovação, envio, publicação).
+- **Leitura em shell.** `ls`, `cat`, `head`, `tail`, `wc`, `fold` e `cut` entram no agente headless. Eles servem para ler em fatias uma transcrição colada numa linha só, que a leitura comum corta, e para rodar `./brain … --help | head`. A negação ampla `Bash(*head *)` da sessão interativa vencia o `head` que o dono tinha liberado, e não vale mais aqui. Ler segredo (`config/.env`, `~/.ssh`, `~/.aws`…) segue negado para cada um desses leitores, e interpretador e shell seguem de fora.
+- **Negações do noturno no lugar certo.** O arquivo de permissões do noturno mora em `vault/logs/`, e `/config/**` num arquivo desses aponta para a pasta dele, não para a raiz. As negações de `config/`, `.claude/`, `services/` e do `brain` agora também vão em caminho absoluto.
+- **Skills.** `/dump`, `/update` e `/drive` dizem que o arquivo de trabalho mora dentro do vault (`vault/RAW/inbox/.tmp/`). O `/dump` explica como ler uma linha longa demais em vez de desistir do item.
+- **Testes.** Toda ponta que sobe uma rodada (TUI, painel, retomada, onboarding, noturno) escreve no vault e não no livro-razão. Nenhuma escrita sai do vault, os leitores novos não leem segredo e as skills não pedem escrita fora do vault.
+
 ## 2.65.1 — O ícone do Brain volta a reaproveitar a aba aberta
 
 > Resumo: Clicar de novo no ícone do Brain volta para a aba do painel que já está aberta, mesmo com um Chrome de automação (o navegador de um agente) aberto ao lado do seu, em vez de abrir uma aba nova a cada clique.

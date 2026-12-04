@@ -81,8 +81,10 @@ class OpenRunnerTests(unittest.TestCase):
     def test_constants_split_interactive_and_headless(self):
         self.assertEqual(
             runner.HEADLESS_TOOLS,
-            ["Read", "Grep", "Glob", "Bash(./brain *)", "Bash(./brain)"],
+            ["Read", "Grep", "Glob", "Bash(./brain *)", "Bash(./brain)", *runner.HEADLESS_READ_BASH],
         )
+        for rule in runner.HEADLESS_READ_BASH:            # só leitura: nenhum shell, interpretador ou lançador
+            self.assertFalse(config.is_launcher(config.bash_program(rule[5:-1])), rule)
         self.assertNotIn("Bash", runner.HEADLESS_TOOLS)
         for forbidden in ("Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task"):
             self.assertNotIn(forbidden, runner.HEADLESS_TOOLS)
@@ -327,8 +329,11 @@ class OpenRunnerTests(unittest.TestCase):
             for forbidden in ("Edit", "Write", "WebFetch"):
                 self.assertNotIn(forbidden, allowed)
             dis = argv[argv.index("--disallowedTools") + 1:argv.index("--allowedTools")]
-            for denied in ("Edit", "Write", "WebFetch"):
-                self.assertIn(denied, dis)
+            self.assertIn("WebFetch", dis)
+            # Edit/Write soltos não ficam no deny (venceriam o allow do vault); sem vault, dontAsk recusa a escrita
+            for tool in ("Edit", "Write"):
+                self.assertNotIn(tool, dis)
+                self.assertFalse([t for t in allowed if t.startswith(tool + "(")])
         self.assertIsNotNone(runner._nightly_unsupported("gemini"))
         self.assertIsNotNone(runner._nightly_unsupported("cursor"))
         self.assertIsNone(runner._nightly_unsupported("claude"))

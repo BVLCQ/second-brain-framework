@@ -1192,7 +1192,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._deny(409, "Já existe uma ação do agente em execução.")
                 return
             run_id = bridge.new_run_id()
-            argv = bridge.agent_argv(inst.cfg, prompt, run_id)
+            argv = bridge.agent_argv(inst.cfg, prompt, run_id, vault=inst.vault)
             if not argv or (inst.cfg["runner"].get("command") and not shutil.which(argv[0])):
                 self._deny(503, "Runner não configurado em [runner] no brain.toml.")
                 return

@@ -39,7 +39,7 @@ _SECRET_PATHS = (
     "~/.netrc*", "*/.netrc*",
     "~/.gnupg/*", "*/.gnupg/*",
 )
-_SECRET_READERS = ("cat", "head", "less", "python", "python3", "base64", "curl", "rg")
+_SECRET_READERS = ("cat", "head", "tail", "fold", "cut", "less", "python", "python3", "base64", "curl", "rg")
 
 
 def _bash_secret_denies() -> list[str]:

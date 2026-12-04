@@ -1114,7 +1114,7 @@ def draft_planning(brain) -> dict:
     inst = brain.inst
     paths = [str((inst.vault / f) if (inst.vault / f).exists() else (inst.root / f)) for f in files]
     prompt = PROPOSAL_PROMPT.format(root=inst.root, files=", ".join(paths))
-    run_argv = bridge.agent_argv(inst.cfg, prompt) or argv
+    run_argv = bridge.agent_argv(inst.cfg, prompt, vault=inst.vault) or argv
 
     def run(j: _Job) -> dict:
         j.say(f"o agente ({agent}) está lendo o que você escreveu…")
