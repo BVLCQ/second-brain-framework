@@ -889,8 +889,9 @@ conversa com um texto seu (sem sessão, vira nota para o próximo `/update`). O 
 **O chat do Claude Code nasce com allowlist.** O repo traz `.claude/settings.json` com Bash só nos padrões fechados
 (`./brain`, `git status`/`diff`/`log`, `ls`, `rg`) e leitura (`Read`, `Glob`, `Grep`). Bash solto, Edit, Write, WebFetch,
 WebSearch e Task não vêm liberados — editar pede licença. Em `deny` e no sandbox ficam os limites da Constituição:
-livro-razão, `config/.env`, `~/.ssh`, `~/.aws`, `git push --force`, `--no-verify`, e leitores que não são o `cat`
-(`head`, `less`, `python`).
+livro-razão, `config/.env`, `~/.ssh`, `~/.aws`, `git push --force`, `--no-verify`, `less` e `python`. Ler segredo
+com `cat`, `head`, `tail` e os outros leitores fica negado pelo caminho. O `head` em si fica livre, porque as rodadas ⚡ e o
+noturno também leem este arquivo.
 `./brain agent permissions` gera `.claude/settings.local.json` (não vai ao git) com os MCP de leitura de `[runner].allow`, a porta
 oppdrive, os extras de `[tui].agent_allow` e as pastas da instância (`additionalDirectories`: raiz, vault, repos do `watch.toml`).
 Roda sozinho no `init`, no `agent allow`, no `update` e no noturno; `./brain doctor` avisa se estiver desatualizado. Se ainda
