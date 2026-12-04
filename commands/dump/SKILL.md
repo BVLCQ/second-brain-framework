@@ -21,6 +21,9 @@ termine o recibo com "N perguntas abertas: ASK-0004…". Nunca decida no lugar d
 
 Siga o pipeline da constituição (AGENTS.md, seção "O pipeline"), sem pular passo.
 Toda entidade (ação, decisão, pessoa, artefato) entra pelo `./brain` — nunca edite `events.jsonl`.
+Rode cada `./brain` que grava sozinho, sem `|`, `;`, `&&`, `>` ou `$(…)` (`2>&1` pode): com outro comando na linha
+(`./brain render | tail`), um redirecionamento para arquivo ou um `$(…)`, o Claude Code roda tudo no sandbox, e a
+gravação no livro-razão falha com `Operation not permitted`.
 
 ## Classificação e extração por tipo
 

@@ -160,6 +160,10 @@
   },
   "sandbox": {
     "enabled": true,
+    "excludedCommands": [
+      "./brain",
+      "./brain *"
+    ],
     "filesystem": {
       "denyRead": [
         "config/.env",
