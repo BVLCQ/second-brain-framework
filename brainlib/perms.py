@@ -6,7 +6,8 @@ head, tail, less e python também são negados nesses caminhos (less e python em
 esses caminhos no filesystem.
 Duas camadas, ambas lidas pelo Claude Code sem nenhum passo manual:
 
-* `.claude/settings.json` (git, genérico): allow estreito + os limites duros da Constituição em `deny` + sandbox.
+* `.claude/settings.json` (git, genérico): allow estreito + os limites duros da Constituição em `deny` + sandbox,
+  com o `./brain` fora dele (é o único que grava o livro-razão e lê o `config/.env`).
 * `.claude/settings.local.json` (gitignorado, gerado aqui): o que é da instância — MCP de leitura (`[runner].allow`),
   a porta oppdrive (`[oppdrive].tools`), extras do dono (`[tui].agent_allow`) e `additionalDirectories` (a raiz da
   instância e as pastas de repositórios do `watch.toml`, para a sessão num worktree ou noutra pasta enxergar o vault).
@@ -77,6 +78,13 @@ SANDBOX_DENY_WRITE = [
     "config/.env",
     ".env",
 ]
+# O `./brain` roda fora do sandbox. É ele quem grava o livro-razão (`events.lock`, `events.jsonl`) e lê os tokens do
+# `config/.env` (`feedback sync`, `doctor`): dentro do sandbox, os caminhos acima o barram com "Operation not permitted",
+# e a rodada só grava se o agente pedir `dangerouslyDisableSandbox` a cada chamada. O noturno, sem dono, não pede e não
+# grava nada. O resto do shell (cat, head, rg…) segue no sandbox. Os padrões têm a sintaxe das regras de Bash do allow.
+# Num sandbox estrito (`allowUnsandboxedCommands = false` ou política gerenciada), o Claude Code ignora esta lista no
+# arquivo do projeto e só a aceita de `--settings`, do usuário ou da política.
+SANDBOX_EXCLUDED = ["./brain", "./brain *"]
 
 
 def static_settings() -> dict:
@@ -90,6 +98,7 @@ def static_settings() -> dict:
         # Filesystem do sandbox: head/python/curl não leem segredo mesmo quando o padrão de Bash não casa.
         "sandbox": {
             "enabled": True,
+            "excludedCommands": list(SANDBOX_EXCLUDED),
             "filesystem": {
                 "denyRead": list(SANDBOX_DENY_READ),
                 "denyWrite": list(SANDBOX_DENY_WRITE),

@@ -1136,6 +1136,9 @@ configurados pelos próprios agentes/usuarios (`guides/memory.md` § "Memória d
 ### `brain nightly`
 A rotina noturna na mão: render → agente (`/update`) → foco sync → memória → backup
 (se for o dia) → render final. Log em `vault/logs/nightly.log`.
+O passo do agente falha quando a rodada termina sem registrar a leitura de nenhuma fonte do `watch.toml` (conector MCP
+ausente ou gravação negada; o relato do agente fica em `vault/logs/nightly-agent.log`). Leitura parcial mantém o ok e
+lista as fontes sem leitura. Repositórios (`github`) e docs vigiados (`drive-doc`) não entram nessa conta.
 ```bash
 brain nightly
 brain nightly --skip-agent     # pula o LLM (só render, memória, backup)

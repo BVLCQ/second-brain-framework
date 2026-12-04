@@ -1,3 +1,12 @@
+## 2.66.2 — O noturno volta a gravar o que lê e para de dizer "ok" quando não leu nada
+
+> Resumo: O agente do noturno e das ações ⚡ lia as fontes e não conseguia gravar, porque o sandbox barrava o próprio `./brain` no livro-razão. Agora o `./brain` roda fora do sandbox, e o noturno avisa quando a rodada termina sem registrar a leitura de nenhuma fonte.
+
+- **O `./brain` sai do sandbox.** O sandbox do `.claude/settings.json` nega a todo comando do shell a escrita em `vault/PROCESSED/_ledger` e a leitura do `config/.env`, e isso pegava o próprio `./brain`. Cada gravação morria em `events.lock: Operation not permitted` e o `feedback sync` não lia o token. A rodada só gravava se o agente desligasse o sandbox comando a comando, e o noturno, sem dono por perto, não desligava. Agora o `./brain` é a exceção (`excludedCommands`). O resto do shell (`cat`, `head`, `rg`…) continua no sandbox, e o `./brain` segue passando pelo allow de sempre. Uma sonda de verdade com o `claude`, nos modos ⚡ e noturno, confirmou a gravação.
+- **Sem pipe nos comandos que gravam.** Dentro de um pipe ou de uma sequência (`./brain render | tail`, `;`, `&&`), o `./brain` volta para o sandbox e não grava. O `/dump` e o `/update` dizem isso ao agente.
+- **O noturno não diz "ok" sem ter lido.** O passo do agente dizia "claude ok" sempre que o agente saía com código 0, mesmo quando ele terminava relatando que não tinha conector ou que não conseguia gravar. Agora, se a rodada não registrou a leitura de nenhuma fonte do `watch.toml`, o passo falha e o noturno sai com ⚠. Se registrou só parte, o passo continua ok e lista as fontes sem leitura. Repositórios (`github`, lidos pelo próprio CLI) e docs vigiados (`drive-doc`, checados em lote) ficam fora dessa conta.
+- **Testes.** O `.claude/settings.json` deixa o `./brain`, e só ele, fora do sandbox. O passo do agente falha sem nenhuma leitura registrada, inclusive quando só os repositórios foram lidos, e lista o que faltou numa leitura parcial.
+
 ## 2.66.1 — O `head` volta a funcionar nas ações ⚡ e no noturno
 
 > Resumo: O agente das ações ⚡ e do noturno ainda tinha o `head` negado, mesmo liberado. A negação vinha do `.claude/settings.json` do projeto, que essas rodadas também leem, e uma negação ali vence qualquer liberação.

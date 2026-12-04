@@ -53,6 +53,17 @@ class StaticSettingsTest(unittest.TestCase):
         self.assertIn("~/.ssh", fs["denyRead"])
         self.assertIn("~/.aws", fs["denyRead"])
 
+    def test_brain_cli_runs_outside_the_sandbox(self):
+        # o sandbox nega o livro-razão e o config/.env a todo comando do shell; o ./brain grava um e lê o outro, e
+        # dentro do sandbox morria em `events.lock: Operation not permitted` (o noturno não gravava nada)
+        settings = perms.static_settings()
+        sb = settings["sandbox"]
+        self.assertIn("vault/PROCESSED/_ledger", sb["filesystem"]["denyWrite"])
+        self.assertIn("config/.env", sb["filesystem"]["denyRead"])
+        self.assertEqual(sb["excludedCommands"], ["./brain", "./brain *"])
+        for pat in sb["excludedCommands"]:     # fora do sandbox, mas ainda pelo allow: nada além do CLI sai dele
+            self.assertIn(f"Bash({pat})", settings["permissions"]["allow"])
+
     def test_local_settings_file_is_gitignored(self):
         self.assertIn(".claude/settings.local.json", (ROOT / ".gitignore").read_text(encoding="utf-8"))
 

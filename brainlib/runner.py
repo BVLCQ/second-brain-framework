@@ -367,6 +367,58 @@ def _footprint(brain) -> tuple:
             tuple(sorted(p.name for p in inbox.glob("*"))) if inbox.exists() else ())
 
 
+# Fontes que a rodada não registra uma a uma: `github` o próprio CLI lê (`repos pull`, sem MCP, então não prova que os
+# conectores funcionaram) e `drive-doc` é checado em lote (doc inalterado não grava evento).
+_UNTRACKED_KINDS = frozenset({"github", "drive-doc"})
+
+
+def _expected_reads(brain) -> list[str]:
+    """Fontes ativas do watch.toml que o agente lê por MCP e registra uma a uma (com conteúdo, vazia ou falha)."""
+    from . import watch
+    try:
+        srcs = watch.list_sources(brain.inst)
+    except (util.BrainError, OSError):
+        return []
+    return [str(s["key"]) for s in srcs
+            if s.get("key") and watch.is_enabled(s) and s.get("kind") not in _UNTRACKED_KINDS]
+
+
+def _reads_since(brain, offset: int) -> set[str]:
+    """Fontes com leitura registrada (`connector.pulled`/`connector.failed`) no trecho do ledger gravado depois de `offset`."""
+    led = brain.ledger_path
+    if not led.exists():
+        return set()
+    with open(led, "rb") as fh:
+        fh.seek(offset)
+        tail = fh.read().decode("utf-8", "replace")
+    keys: set[str] = set()
+    for line in tail.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("type") in ("connector.pulled", "connector.failed") and ev.get("id"):
+            keys.add(str(ev["id"]))
+    return keys
+
+
+def _read_coverage(brain, name: str, offset: int) -> str:
+    """O que a rodada registrou das fontes do watch. Sair com código 0 não prova leitura: sem conector MCP, ou com a
+    gravação negada, o agente termina num relato e o passo dizia "ok". Nenhuma fonte registrada = falha; parte = aviso."""
+    expected = _expected_reads(brain)
+    if not expected:
+        return ""
+    got = _reads_since(brain, offset)
+    missing = [k for k in expected if k not in got]
+    if len(missing) == len(expected):
+        raise RuntimeError(f"{name} terminou sem registrar a leitura de nenhuma das {len(expected)} fontes do watch: "
+                           "conector MCP ausente ou gravação negada (vault/logs/nightly-agent.log)")
+    if not missing:
+        return ""
+    shown = ", ".join(missing[:3]) + (", …" if len(missing) > 3 else "")
+    return f" — {len(missing)} de {len(expected)} fontes sem leitura registrada ({shown})"
+
+
 def _attempt(brain, cmd: list[str], env: dict, timeout: int, run=None) -> tuple[int, str]:
     brain.inst.logs.mkdir(parents=True, exist_ok=True)
     log = brain.inst.logs / "nightly-agent.log"
@@ -409,7 +461,8 @@ def run_agent(brain, ran: dict | None = None, run=None) -> str:
         if rc == 0:
             if ran is not None:
                 ran["name"] = name
-            return f"{name} ok" + (f" (fallback: {'; '.join(failed)})" if failed else "")
+            gaps = _read_coverage(brain, name, before[0])     # rodou de verdade: sem fallback, mesmo se não leu nada
+            return f"{name} ok" + (f" (fallback: {'; '.join(failed)})" if failed else "") + gaps
         if _footprint(brain) != before:
             raise RuntimeError(f"{name} saiu com código {rc} depois de começar — {why} (vault/logs/nightly-agent.log)")
         failed.append(f"{name} — {why or f'código {rc}'}")

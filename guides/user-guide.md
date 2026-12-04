@@ -891,7 +891,9 @@ conversa com um texto seu (sem sessão, vira nota para o próximo `/update`). O 
 WebSearch e Task não vêm liberados — editar pede licença. Em `deny` e no sandbox ficam os limites da Constituição:
 livro-razão, `config/.env`, `~/.ssh`, `~/.aws`, `git push --force`, `--no-verify`, `less` e `python`. Ler segredo
 com `cat`, `head`, `tail` e os outros leitores fica negado pelo caminho. O `head` em si fica livre, porque as rodadas ⚡ e o
-noturno também leem este arquivo.
+noturno também leem este arquivo. O `./brain` roda fora do sandbox (`excludedCommands`), porque é ele quem grava o
+livro-razão e lê o `config/.env`. Dentro de um pipe ou de uma sequência (`./brain render | tail`) ele volta para o
+sandbox e não grava.
 `./brain agent permissions` gera `.claude/settings.local.json` (não vai ao git) com os MCP de leitura de `[runner].allow`, a porta
 oppdrive, os extras de `[tui].agent_allow` e as pastas da instância (`additionalDirectories`: raiz, vault, repos do `watch.toml`).
 Roda sozinho no `init`, no `agent allow`, no `update` e no noturno; `./brain doctor` avisa se estiver desatualizado. Se ainda
@@ -958,6 +960,7 @@ O arquivo é Markdown **estrito**. Fora deste formato a linha é ignorada ou vir
 | Sintoma | Causa provável | Saída |
 |---|---|---|
 | "o noturno não rodou" | Mac desligado/cron antigo (`./brain schedule status` mostra se é launchd); "Not logged in" no `nightly-agent.log` = ainda está no cron | `./brain nightly` manual de manhã — é o ritual recomendado mesmo |
+| "agente: falhou: … sem registrar a leitura de nenhuma das N fontes" | o agente rodou sem os conectores MCP de leitura, ou não conseguiu gravar no livro-razão | a última seção de `vault/logs/nightly-agent.log` diz o que faltou; reconecte os conectores e rode `./brain nightly` |
 | Ação nunca entra no plano de foco | sem `due` ou sem esforço estimado | `./brain action update TASK-#### --due … --effort 90m` e gere outro plano |
 | Pessoa "não consta" ao citar alguém | ficha nova | `/person <nome>` → ele oferece cadastrar com aliases |
 | Duas fichas da mesma pessoa | criadas antes dos aliases | `./brain person alias` evita a segunda ficha; se ela já existe, `./brain person merge DUP --into ID` |
