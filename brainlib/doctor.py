@@ -910,6 +910,8 @@ def _suggestion_command(c: dict) -> str:
     if t == "noturno":
         if "nunca rodou" in detail or "não tem noturno" in detail:
             return "./brain setup --only noturno"
+        if "sem registrar a leitura" in detail:
+            return "/update"             # `doctor --online` só sonda o agente, e ele responde mesmo sem conector
         return "./brain doctor --online"
     if t == "runner":
         return "./brain agent allow" if "MCP" in detail else "./brain doctor --online"
@@ -1345,6 +1347,9 @@ def plain_cause(c: dict) -> str:
         return "A rotina diária ainda não está agendada."
     if title == "noturno" and ("authentication" in low or "login" in low or "fallback" in low):
         return "A rotina diária rodou, mas o agente não entrou. Abra Agentes e entre de novo."
+    if title == "noturno" and "sem registrar a leitura" in low:
+        return ("A rotina diária rodou, mas não trouxe nada das fontes: faltou acesso a elas ou o agente não conseguiu "
+                "guardar o que leu.")
     if title == "views" and "ausente" in low:
         return "As telas ainda não foram geradas."
     if title == "views":

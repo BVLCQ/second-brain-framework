@@ -1138,7 +1138,9 @@ A rotina noturna na mão: render → agente (`/update`) → foco sync → memór
 (se for o dia) → render final. Log em `vault/logs/nightly.log`.
 O passo do agente falha quando a rodada termina sem registrar a leitura de nenhuma fonte do `watch.toml` (conector MCP
 ausente ou gravação negada; o relato do agente fica em `vault/logs/nightly-agent.log`). Leitura parcial mantém o ok e
-lista as fontes sem leitura. Repositórios (`github`) e docs vigiados (`drive-doc`) não entram nessa conta.
+lista as fontes sem leitura. Não entram nessa conta as fontes que não deixam rastro quando não há novidade:
+repositórios (`github`), docs vigiados (`drive-doc`), pastas do Drive e reuniões do Granola. Na tela de saúde, essa
+falha aparece como "a rotina diária rodou, mas não trouxe nada das fontes", com o `/update` como saída.
 ```bash
 brain nightly
 brain nightly --skip-agent     # pula o LLM (só render, memória, backup)

@@ -15,7 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from brainlib import config, runner  # noqa: E402
+from brainlib import config, runner, watch  # noqa: E402
 from brainlib.core import Brain  # noqa: E402
 
 WATCH = (
@@ -106,6 +106,56 @@ class ReadCoverageTest(unittest.TestCase):
             with self.subTest(watch=watch), tempfile.TemporaryDirectory() as td:
                 b = _brain(Path(td), watch)
                 self.assertEqual(self._run_agent(b), "claude ok")
+
+    def test_quiet_drive_folder_and_granola_stay_out_of_the_count(self):
+        # pasta sem item novo e janela sem reunião nova são silêncio por protocolo: `--check` inalterado não grava
+        quiet = ('[[source]]\nkey = "pasta-demo"\nkind = "drive"\nfolder = "1pasta-demo"\n\n'
+                 '[[source]]\nkey = "granola-demo"\nkind = "granola"\n\n')
+        slack = '[[source]]\nkey = "slack-canal-demo"\nkind = "slack"\nchannel = "#canal-demo"\n\n'
+        for toml, expected, pulls in ((quiet, [], ()),
+                                      (slack + quiet, ["slack-canal-demo"], (("slack-canal-demo", False),))):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as td:
+                b = _brain(Path(td), toml)
+                self.assertEqual(len(watch.list_sources(b.inst)), toml.count("[[source]]"))   # o toml é válido
+                self.assertEqual(runner._expected_reads(b), expected)
+                self.assertEqual(self._run_agent(b, *pulls), "claude ok")
+
+    def test_a_line_separator_inside_an_event_does_not_hide_the_read(self):
+        # o JSON grava U+2028 cru: `splitlines` partiria a linha do evento e a leitura sumiria da conta
+        with tempfile.TemporaryDirectory() as td:
+            b = _brain(Path(td), '[[source]]\nkey = "slack-canal-demo"\nkind = "slack"\nchannel = "#canal-demo"\n')
+
+            def fake_run(cmd, **kw):
+                b.record_one({"type": "connector.failed", "id": "slack-canal-demo", "by": "system",
+                              "data": {"error": "MCP devolveu erro:\u2028403"}})
+                return subprocess.CompletedProcess(cmd, 0)
+            with mock.patch.object(runner.shutil, "which", side_effect={"claude": "/bin/claude"}.get):
+                out = runner.run_agent(b, run=fake_run)
+            self.assertIn("\u2028", b.ledger_path.read_text(encoding="utf-8"))      # o separador está mesmo no ledger
+            self.assertEqual(out, "claude ok")
+
+    def test_a_key_repeated_in_the_watch_counts_once(self):
+        toml = ('[[source]]\nkey = "slack-a-demo"\nkind = "slack"\nchannel = "#a-demo"\n\n' * 2
+                + '[[source]]\nkey = "jira-b-demo"\nkind = "jira"\njql = "project = DEMO"\n')
+        with tempfile.TemporaryDirectory() as td:
+            b = _brain(Path(td), toml)
+            self.assertEqual(self._run_agent(b, ("slack-a-demo", False)),
+                             "claude ok — 1 de 2 fontes sem leitura registrada (jira-b-demo)")
+
+    def test_health_screen_explains_it_and_points_to_update(self):
+        from brainlib import doctor
+        with tempfile.TemporaryDirectory() as td:
+            b = _brain(Path(td))
+            with mock.patch.object(runner.shutil, "which", side_effect={"claude": "/bin/claude"}.get):
+                runner.nightly(b, run=_agent(b))
+            row = next(c for c in doctor.checks(b) if c["title"] == "noturno")
+            self.assertEqual(row["level"], "warn")
+            cause = doctor.plain_cause(row)
+            self.assertIn("não trouxe nada das fontes", cause)
+            for jargon in ("brain ", "--", "docker ", "mcp", "watch"):
+                self.assertNotIn(jargon, cause.lower())
+            # `doctor --online` só sonda o agente, que responde mesmo sem conector: a saída é atualizar agora
+            self.assertEqual(doctor._suggestion_command(row), "/update")
 
     def test_nightly_marks_the_run_as_failed(self):
         with tempfile.TemporaryDirectory() as td:

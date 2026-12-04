@@ -367,9 +367,11 @@ def _footprint(brain) -> tuple:
             tuple(sorted(p.name for p in inbox.glob("*"))) if inbox.exists() else ())
 
 
-# Fontes que a rodada não registra uma a uma: `github` o próprio CLI lê (`repos pull`, sem MCP, então não prova que os
-# conectores funcionaram) e `drive-doc` é checado em lote (doc inalterado não grava evento).
-_UNTRACKED_KINDS = frozenset({"github", "drive-doc"})
+# Fontes que não deixam rastro no ledger numa janela sem novidade, e por isso ficam fora da conta: `github` o próprio CLI
+# lê (`repos pull`, sem MCP, então não prova que os conectores funcionaram); `drive-doc` é checado em lote; pasta do
+# Drive (`drive`, ou qualquer fonte com `folder`) e `granola` checam item a item com `--check`, e item inalterado é
+# silêncio (`commands/drive/SKILL.md`, `commands/update/SKILL.md`).
+_UNTRACKED_KINDS = frozenset({"github", "drive-doc", "drive", "granola"})
 
 
 def _expected_reads(brain) -> list[str]:
@@ -379,12 +381,17 @@ def _expected_reads(brain) -> list[str]:
         srcs = watch.list_sources(brain.inst)
     except (util.BrainError, OSError):
         return []
-    return [str(s["key"]) for s in srcs
-            if s.get("key") and watch.is_enabled(s) and s.get("kind") not in _UNTRACKED_KINDS]
+    keys = (str(s["key"]) for s in srcs if s.get("key") and watch.is_enabled(s)
+            and s.get("kind") not in _UNTRACKED_KINDS and not s.get("folder"))
+    return list(dict.fromkeys(keys))                    # key repetida no watch.toml é uma fonte só
 
 
 def _reads_since(brain, offset: int) -> set[str]:
-    """Fontes com leitura registrada (`connector.pulled`/`connector.failed`) no trecho do ledger gravado depois de `offset`."""
+    """Fontes com leitura registrada (`connector.pulled`/`connector.failed`) no trecho do ledger gravado depois de `offset`.
+
+    O ledger não diz qual processo gravou: a leitura de outra rodada no mesmo intervalo (um `/update` ⚡) conta como
+    desta. E o snapshot de um item igual ao de um pull de menos de `snapshot.HEARTBEAT_MIN` não grava evento: uma
+    `slack-dm` lida por outra rodada minutos antes aparece sem leitura."""
     led = brain.ledger_path
     if not led.exists():
         return set()
@@ -392,7 +399,11 @@ def _reads_since(brain, offset: int) -> set[str]:
         fh.seek(offset)
         tail = fh.read().decode("utf-8", "replace")
     keys: set[str] = set()
-    for line in tail.splitlines():
+    # só "\n" separa eventos (como em `core.read_events`): `splitlines` também quebra em U+2028, \x85… que o JSON grava
+    # crus dentro das strings, e o evento partido sumiria da conta
+    for line in tail.split("\n"):
+        if not line.strip():
+            continue
         try:
             ev = json.loads(line)
         except ValueError:
