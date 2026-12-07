@@ -115,6 +115,8 @@ def filtered_mcp_allow(cfg: dict, *, include_tui: bool = False, extra: list[str]
     """Regras extras de permissão filtradas: `[runner].allow` + porta `oppdrive` (+ `[tui].agent_allow` e `extra`).
     Descarta qualquer ferramenta MCP de escrita externa fora de `[oppdrive].tools`."""
     door_list = door_allow(cfg)
+    if include_tui:                         # fecho da porta: só com o dono presente (sessão interativa)
+        door_list += [t for t in close_allow(cfg) if t not in door_list]
     door = set(door_list)
     rules = read_allow(cfg) + door_list
     if include_tui:
@@ -170,7 +172,7 @@ def disallowed_tools(cfg: dict, vault=None) -> list[str]:
     door = set(door_allow(cfg))
     mcp_deny = [pat for pat in MCP_WRITE_DENY_PATTERNS if not any(fnmatch.fnmatchcase(d, pat) for d in door)]
     return [*HEADLESS_DENY_TOOLS, *perms.DENY, *ledger_write_denies(vault), *HEADLESS_ENV_DENIES,
-            *WATCH_MUTATION_DENIES, *mcp_deny]
+            *WATCH_MUTATION_DENIES, *mcp_deny, *close_allow(cfg)]
 
 
 def strip_bypass(argv: list[str], *, allow_bypass: bool = False) -> list[str]:
@@ -351,7 +353,17 @@ def door_allow(cfg: dict) -> list[str]:
     """Ferramentas MCP de escrita da porta oppdrive, só com a porta ligada. O dono as lista à mão em [oppdrive].tools:
     `brain agent allow` continua recusando escrita externa."""
     od = cfg.get("oppdrive") or {}
-    return [t for t in od.get("tools", []) if t] if od.get("enabled") and od.get("root") else []
+    if not (od.get("enabled") and od.get("root")):
+        return []
+    close = set(close_allow(cfg))
+    return [t for t in od.get("tools", []) if t and t not in close]   # ferramenta do fecho nunca vai ao headless
+
+
+def close_allow(cfg: dict) -> list[str]:
+    """Ferramentas MCP do fecho da porta oppdrive ([oppdrive].close_tools: renomear com [Done], mandar para a lixeira).
+    Só a sessão interativa as recebe; o headless (noturno e ações ⚡) as tem na lista de negação."""
+    od = cfg.get("oppdrive") or {}
+    return [t for t in od.get("close_tools", []) if t] if od.get("enabled") and od.get("root") else []
 
 
 def _log(brain, line: str) -> None:

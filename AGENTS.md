@@ -140,8 +140,10 @@ somente-leitura para o mundo.
      frente do nome da pasta e do one-pager; `descartada` vai com a pasta inteira
      para a lixeira do Drive (recuperável). Só com o "ok" do dono para aquela OPP
      (`brain oppdrive close OPP-#### --approval "ok"`; sem `--approval` só mostra o
-     plano); o agente faz no Drive e registra item a item (`oppdrive closed`). Nunca
-     no noturno, nunca pelo agente headless; o `/update` só lista o que falta fechar.
+     plano); o agente faz no Drive e registra item a item (`oppdrive closed`). O ok
+     serve para o status em que foi dado. Nunca no noturno, nunca pelo agente headless:
+     a ferramenta do fecho (`[oppdrive].close_tools`) só vai para a sessão interativa;
+     o `/update` só lista o que falta fechar.
    - **Resumo editado por alguém e divergente do Brain:** o cérebro não
      sobrescreve — `oppdrive sync --snapshot` grava uma `ASK-####` (o Brain vale /
      o doc vale) e o dono responde na TUI; o agente aplica a resposta.

@@ -765,6 +765,9 @@ def _apply_portfolio(st: State, ev: dict, t: str, eid: str, data: dict, when: da
             o.status_history.append({"date": when, "from": o.status, "to": data["status"],
                                      "reason": data.get("reason", "")})
             o.status = data["status"]
+            for d in o.docs:                 # o ok do fecho serve para o status em que foi dado: mudou, pede de novo
+                if not d.closed:
+                    d.close_approved = ""
         elif t == "opportunity.scored":
             _score(o, data, ev)
         elif t == "opportunity.evidence":

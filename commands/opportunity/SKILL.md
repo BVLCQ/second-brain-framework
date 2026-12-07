@@ -121,7 +121,7 @@ inteira (one-pager e Fontes junto) vai para a lixeira do Drive — recuperável 
    `./brain oppdrive close OPP-#### --approval "ok" --source chat` — grava a aprovação item a item e devolve o corpo do
    `files.update` da API do Drive (v3): `{"name": "[Done] …"}` ou `{"trashed": true}`. Um "ok" para várias OPPs listadas
    conta para as listadas, cada uma no seu comando. Silêncio não é aprovação.
-3. Faça no Drive com a ferramenta de atualizar metadados de arquivo listada em `[oppdrive].tools`. Renomear: se o nome atual
+3. Faça no Drive com a ferramenta listada em `[oppdrive].close_tools` (só a sessão interativa a recebe). Renomear: se o nome atual
    não é o do plano (alguém renomeou), ponha o prefixo no nome atual. Sem ferramenta que renomeie ou mande para a lixeira,
    não improvise: diga ao dono o que fazer à mão e registre só depois que ele confirmar.
 4. Registre cada item: `./brain oppdrive closed OPP-#### --file <id> --action rename --name "<nome final>"` ou

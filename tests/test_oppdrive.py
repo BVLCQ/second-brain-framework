@@ -348,6 +348,18 @@ class OppDriveCloseTests(unittest.TestCase):
             self.assertEqual(r.returncode, 4)
             self.assertIn("noturno", r.stderr)
 
+    def test_close_tool_never_reaches_headless(self):
+        from brainlib import runner
+        upd = "mcp__exemplo_drive__update_file"
+        cfg = {"oppdrive": {"enabled": True, "root": "1RaizRaizRaiz", "tools": ["mcp__exemplo_drive__create_file", upd],
+                            "close_tools": [upd]}, "runner": {}, "tui": {}}
+        self.assertNotIn(upd, runner.filtered_mcp_allow(cfg, include_tui=False))   # noturno e ações ⚡
+        self.assertIn(upd, runner.disallowed_tools(cfg))
+        self.assertIn("mcp__exemplo_drive__create_file", runner.filtered_mcp_allow(cfg, include_tui=False))
+        self.assertIn(upd, runner.filtered_mcp_allow(cfg, include_tui=True))      # sessão interativa, dono presente
+        cfg["oppdrive"]["enabled"] = False
+        self.assertNotIn(upd, runner.filtered_mcp_allow(cfg, include_tui=True))
+
     def test_reopened_opportunity_blocks_close(self):
         with tempfile.TemporaryDirectory() as td:
             self._with_docs(td)
@@ -356,6 +368,11 @@ class OppDriveCloseTests(unittest.TestCase):
             self._ok(td, "opportunity", "status", "OPP-0001", "validando", "--by", "owner")
             r = self._run(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "rename")
             self.assertEqual(r.returncode, 4)
+            # entregue de novo: o ok antigo não serve, o fecho pede outro
+            self._ok(td, "opportunity", "status", "OPP-0001", "entregue", "--by", "owner")
+            r = self._run(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "rename")
+            self.assertEqual(r.returncode, 4)
+            self.assertIn("não aprovou", r.stderr)
 
 
 if __name__ == "__main__":
