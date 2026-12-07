@@ -802,8 +802,10 @@ def _apply_portfolio(st: State, ev: dict, t: str, eid: str, data: dict, when: da
         elif t == "doc.linked":
             old = next((d for d in tgt.docs if d.ref == data["ref"]), None)
             tgt.docs = [d for d in tgt.docs if d.ref != data["ref"]]
-            tgt.docs.append(DocLink(data["ref"], data["kind"], data.get("title", ""), when,
-                                    bool(data.get("watch")), suggestions=old.suggestions if old else [],
+            renamed = old is not None and "renamed_from" in data      # `oppdrive renamed`: o mesmo doc, nome novo
+            tgt.docs.append(DocLink(data["ref"], data["kind"], data.get("title", ""), old.date if renamed else when,
+                                    bool(data.get("watch")), read=old.read if old else None,
+                                    suggestions=old.suggestions if old else [],
                                     synced=old.synced if old else {}, synced_on=old.synced_on if old else None,
                                     close_approved=old.close_approved if old else "", closed=old.closed if old else ""))
         else:

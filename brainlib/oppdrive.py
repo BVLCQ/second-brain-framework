@@ -10,7 +10,8 @@ com cópia dos DOCUMENTOS (RAW `documents/`) que sustentam a oportunidade — re
 (só dia + participantes no Resumo): o CLI recusa registrar qualquer outra coisa. Nunca move nem compartilha.
 Renomear e apagar só no **fecho**, com o ok do dono por oportunidade (`oppdrive close --approval`): entregue ganha
 "[Done] " na frente do nome da pasta e do one-pager; descartada vai para a lixeira do Drive (pasta inteira, recuperável).
-Nunca no noturno.
+Nunca no noturno. A outra renomeação é acompanhar o título da OPP no Brain (`rename_items` → `oppdrive renamed`):
+manter o que o cérebro criou, sem gate, mas só na sessão interativa (a ferramenta é a do fecho); o headless só lista.
 """
 from __future__ import annotations
 
@@ -41,19 +42,40 @@ def root(b: Brain) -> str:
     return rid
 
 
-SOURCE_KEY = "oppdrive"
-
-
-def ensure_source(b: Brain, rid: str) -> dict | None:
-    """Fonte `drive` da raiz no watch.toml: o /update desce nas pastas e acha o que o dono (ou alguém) soltou lá."""
-    have = next((s for s in watch.list_sources(b.inst) if s.get("key") == SOURCE_KEY), None)
-    if have is not None:
-        return None if have.get("folder") == rid else watch.edit(b.inst, SOURCE_KEY, {"folder": rid})
-    return watch.add(b.inst, SOURCE_KEY, {"kind": "drive", "folder": rid, "note": "pastas de oportunidade (porta 6)"})
+SOURCE_KEY = watch.DOOR_ROOT_KEY
 
 
 def folder_title(o) -> str:
     return f"{o.id}: {o.title}"[:TITLE_MAX]
+
+
+def onepager_title(o) -> str:
+    return f"One-pager — {folder_title(o)}"
+
+
+def _expected_name(o, d) -> str:
+    """Nome que pasta/one-pager devem ter no Drive: o título atual da OPP (com o `[Done] ` do fecho, se já aplicado)."""
+    base = folder_title(o) if d.kind == "pasta" else onepager_title(o)
+    done = d.closed == "rename" or (d.title or "").startswith(schema.DONE_PREFIX)
+    return schema.DONE_PREFIX + base if done else base
+
+
+def rename_items(o) -> list[dict]:
+    """Pasta e one-pager cujo nome registrado não acompanha mais o título da OPP (`opportunity update --title`).
+    Renomear para o título do próprio Brain é manter o que o cérebro criou (como o Resumo) — sem gate, mas só na sessão
+    interativa: a ferramenta que renomeia é a do fecho (`[oppdrive].close_tools`); o headless só lista.
+    Descartada não renomeia (a pasta vai para a lixeira no fecho)."""
+    if o.status in SKIP_STATUS:
+        return []
+    out = []
+    for kind in ("pasta", "one-pager"):
+        d = next(iter(_drive_docs(o, kind)), None)
+        if d is None or d.closed == "trash":
+            continue
+        name = _expected_name(o, d)
+        if (d.title or "") != name:
+            out.append({"kind": kind, "fileId": d.ref, "from": d.title or "", "name": name, "body": {"name": name}})
+    return out
 
 
 def _drive_docs(o, kind: str) -> list:
@@ -103,7 +125,7 @@ def entry(b: Brain, o) -> dict:
                          or any(d.ref in od.synced.get("arquivos", "") for od in onepager_)}
                         for d in related],
             "template": ("novo" if onepager_[0].synced else "antigo") if onepager_ else None,
-            "todo": todo}
+            "rename": rename_items(o), "todo": todo}
 
 
 def status(b: Brain, only: str | None = None) -> list[dict]:
@@ -288,7 +310,8 @@ def cmd(args, b: Brain) -> None:
         rid = root(b)
         rows = status(b, args.id)
         if args.pending:
-            rows = [r for r in rows if r["todo"] or r["upload"] or any(not x["in_onepager"] for x in r["related"])]
+            rows = [r for r in rows if r["todo"] or r["upload"] or r["rename"]
+                    or any(not x["in_onepager"] for x in r["related"])]
         if args.json:
             print(json.dumps({"root": rid, "opportunities": rows}, ensure_ascii=False, indent=2))
             return
@@ -298,6 +321,7 @@ def cmd(args, b: Brain) -> None:
             loose = sum(1 for x in r["related"] if not x["in_onepager"])
             print(f"{r['id']} · {todo}" + (f" · {loose} arquivo(s) a sugerir no one-pager" if loose else "")
                   + (f" · {len(r['upload'])} documento(s) a subir para Fontes" if r["upload"] else "")
+                  + (f" · {len(r['rename'])} a renomear (título mudou)" if r["rename"] else "")
                   + f" · {r['folder_title']}")
         if not rows:
             print("nada pendente")
@@ -392,19 +416,60 @@ def cmd(args, b: Brain) -> None:
             if e["onepager"]:
                 raise util.BrainError(f"{args.id} já tem one-pager ({e['onepager']}): a porta cria uma vez só; "
                                       "mudanças viram sugestão (`oppdrive suggested`)", code=4)
-            ref, kind, title = watch.drive_doc_id(args.onepager), "one-pager", f"One-pager {o.id}"
+            ref, kind, title = watch.drive_doc_id(args.onepager), "one-pager", onepager_title(o)
         if not ref:
             raise util.BrainError("id/URL do Drive inválido", code=4)
+        # a fonte do watch faz parte do record: confere ANTES de gravar o evento (nada de one-pager sem vigia)
+        wkey = SOURCE_KEY if kind == "pasta" else watch.playbook_key(o.id, kind) if kind == "one-pager" else None
+        wcmd = ""
+        if wkey:
+            wdoc = ref if kind == "one-pager" else None
+            wcmd = watch.door_command(watch.door_fields(b, wkey, doc=wdoc), wkey)
+            try:
+                watch.door_source(b, wkey, doc=wdoc, check_only=True)
+            except util.BrainError as e:
+                raise util.BrainError(f"{o.id} · {kind} {ref}: nada gravado — a fonte {wkey} não cabe no watch.toml ({e}); "
+                                      f"o dono corrige e roda: {wcmd} (depois, `oppdrive record` de novo)", code=4) from e
         data = {"target": o.id, "kind": kind, "ref": ref, "title": title, "watch": True if kind == "one-pager" else None}
         args.source = args.source or f"drive:{ref}"
         ev = b.record_one(_common({"type": "doc.linked", "data": data}, args))
         extra = ""
-        if kind == "pasta" and ensure_source(b, rid):
-            extra = f"\n  ↳ fonte {SOURCE_KEY} no watch.toml: o /update desce nas pastas de oportunidade"
-        if kind == "one-pager":
-            src = watch.link_playbook(b, o.id, ref, "one-pager")
-            extra = f"\n  ↳ fonte {src['key']} no watch.toml: o /update relê quando o doc mudar"
+        if wkey:
+            try:
+                src = watch.door_source(b, wkey)
+            except (util.BrainError, OSError) as e:      # raro (a checagem passou): diga ao dono como completar
+                raise util.BrainError(f"{o.id} · {kind} {ref} registrado, mas a fonte {wkey} não entrou no watch.toml "
+                                      f"({e}) — o dono roda: {wcmd}", code=4) from e
+            if kind == "pasta" and src:
+                extra = f"\n  ↳ fonte {SOURCE_KEY} no watch.toml: o /update desce nas pastas de oportunidade"
+            if kind == "one-pager":
+                have = next((x for x in watch.list_sources(b.inst) if x.get("key") == wkey), {})
+                extra = (f"\n  ↳ fonte {wkey} no watch.toml está desligada pelo dono: o /update não relê o doc"
+                         if have.get("enabled") is False else
+                         f"\n  ↳ fonte {wkey} no watch.toml: o /update relê quando o doc mudar")
         _out(args, ev, f"✓ {o.id} · {kind} {ref}{extra}")
+    elif c == "renamed":
+        root(b)
+        if util.is_nightly() or util.is_agent():
+            raise util.BrainError("oppdrive renamed: renomear no Drive é da sessão interativa (a ferramenta está em "
+                                  "[oppdrive].close_tools) — o headless só lista `a renomear`", code=4)
+        o = b.state.opportunities.get(args.id)
+        if o is None:
+            raise util.BrainError(f"oportunidade {args.id} não existe", code=3)
+        ref = watch.drive_doc_id(args.file)
+        item = next((i for i in rename_items(o) if i["fileId"] == ref), None)
+        if item is None:
+            raise util.BrainError(f"{args.file!r} não é pasta nem one-pager a renomear da {args.id} "
+                                  f"(`oppdrive status {args.id}`) — nada gravado", code=4)
+        if args.name and args.name != item["name"]:
+            raise util.BrainError(f"o nome tem de acompanhar o título da OPP no Brain: {item['name']!r} "
+                                  f"(recebi {args.name!r}) — nada gravado", code=4)
+        d = next(d for d in o.docs if d.ref == ref)
+        args.source = args.source or f"drive:{ref}"
+        data = {"target": o.id, "kind": d.kind, "ref": ref, "title": item["name"], "watch": d.watch or None,
+                "renamed_from": item["from"] or "(sem nome)"}
+        ev = b.record_one(_common({"type": "doc.linked", "data": data}, args))
+        _out(args, ev, f"✓ {o.id} · {d.kind} {ref} renomeado para {item['name']!r}")
     elif c == "close":
         root(b)
         if not args.id:
@@ -544,6 +609,13 @@ def add_parsers(sub) -> None:
     x.add_argument("--file", required=True, help="id/URL da pasta ou do one-pager mexido")
     x.add_argument("--action", required=True, choices=["rename", "trash"])
     x.add_argument("--name", help="com rename: o nome que ficou no Drive (começa com [Done])")
+    _fact_opts(x)
+    x.set_defaults(prov="observado")
+    x = s.add_parser("renamed", help="registra pasta/one-pager renomeado no Drive para acompanhar o título da OPP "
+                                     "(só na sessão interativa; `status` lista o que falta)")
+    x.add_argument("id")
+    x.add_argument("--file", required=True, help="id/URL da pasta ou do one-pager renomeado")
+    x.add_argument("--name", help="o nome que ficou no Drive (padrão: o esperado; outro nome é recusado)")
     _fact_opts(x)
     x.set_defaults(prov="observado")
     x = s.add_parser("suggested", help="registra uma sugestão deixada no one-pager (writeMode=SUGGEST)")

@@ -54,4 +54,5 @@ Exceção única: a porta 6 (`[oppdrive].enabled`) — no fim do `/dump`, criar 
 **sugestões** no Detalhamento e copiar os **documentos**-fonte para a subpasta `Fontes` (seção **Drive** de
 `commands/opportunity/SKILL.md`). Vale no noturno. Nunca `EDIT` fora do
 Resumo, nunca apagar, mover, renomear: o fecho (`[Done]` e lixeira) exige o ok do dono por OPP e não roda aqui —
-o recibo só diz `a fechar: N` (`./brain oppdrive close --json`).
+o recibo só diz `a fechar: N` (`./brain oppdrive close --json`). Nome que não acompanha mais o título da OPP também só
+entra no recibo (`a renomear: N`, do `oppdrive status`): quem renomeia é a sessão interativa (passo 7b do `/opportunity`).

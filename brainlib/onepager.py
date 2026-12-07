@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import model, share, util
+from . import model, planning, share, util
 
 RANGE = "brain:"                    # prefixo dos intervalos nomeados que o cérebro mantém
 STAMP = "carimbo"
@@ -129,6 +129,25 @@ def source_line(b, o, path: str) -> str:
     return f"{title} ({when})" if when else title
 
 
+def _plan_label(b, node: str) -> str:
+    """`PROJ-8.4: Título` do PLANNING — um ID só (o título do nó nunca repete o ID)."""
+    t = b.plan.title(node)
+    return f"{node}: {t}" if t and t != node else node
+
+
+def _related_line(b, o, ln: str) -> str:
+    """Linha de "Relacionado" do `share` no formato do one-pager (`Tipo — ID: Título`). Entregável e projeto saem do
+    PLANNING, não da linha do `share` (que já traz o ID e repetiria: `PROJ-8.4: PROJ-8.4 …`)."""
+    if o.process and ln.startswith("Processo: "):
+        return ln.replace("Processo: ", f"Processo — {o.process}: ", 1)
+    if o.deliverable and ln.startswith("Entregável: "):
+        return f"Entregável — {_plan_label(b, o.deliverable)}" + (f" — em {_plan_label(b, o.project)}" if o.project else "")
+    if o.project and ln.startswith("Projeto: "):
+        p = b.plan.progress(o.project) or {}
+        return f"Projeto — {_plan_label(b, o.project)}" + (f" — {planning.format_progress(p)}" if p.get("pct") is not None else "")
+    return ln
+
+
 def fields(b, oid: str) -> tuple[str, dict]:
     """(título, {campo: texto}) — o Resumo como o Brain o vê agora. Mesma base do `share opportunity`."""
     title, sections, sources = share._sections_opportunity(b, model.build(b), oid)
@@ -136,10 +155,7 @@ def fields(b, oid: str) -> tuple[str, dict]:
     o = b.state.opportunities[oid]
     area = re.search(r"\*\*Área:\*\* (.*?) · \*\*Tipo:\*\* (.*?) · \*\*Status:\*\* (.*)$", sec[""][0])
     related = [f"{d.title or d.ref} — {d.ref}" for d in o.docs if d.kind not in NO_LINK_KINDS]
-    rel = [ln.replace("Processo: ", f"Processo — {o.process}: ", 1) if o.process and ln.startswith("Processo: ") else
-           ln.replace("Entregável: ", f"Entregável — {o.deliverable}: ", 1) if o.deliverable and ln.startswith("Entregável: ") else
-           ln.replace("Projeto: ", f"Projeto — {o.project}: ", 1) if o.project and ln.startswith("Projeto: ") else ln
-           for ln in sec["Relacionado"]]
+    rel = [_related_line(b, o, ln) for ln in sec["Relacionado"]]
     src = [f"origem: {source_line(b, o, o.source)}"] + [f"evidência: {source_line(b, o, e)}" for e in o.evidence]
     out = {"area": area.group(1), "tipo": area.group(2), "status": area.group(3),
            "problema": sec["Problema"], "sugestao": sec["Sugestão"], "ganho": sec["Ganho esperado"],
@@ -194,15 +210,19 @@ def markdown(title: str, oid: str, f: dict, detail: str | None, lk: dict | None 
     return "\n".join(out)
 
 
+SEP_CELL = re.compile(r"\s*:?-+:?\s*")       # célula da linha separadora: `---`, `:--`, `--:`, `:-:` (o export do Docs)
+
+
 def parse_markdown(text: str) -> dict:
-    """{campo: texto} do Resumo num export Markdown do doc (snapshot do /update). Vazio = resumo não encontrado."""
+    """{campo: texto} do Resumo num export Markdown do doc (snapshot do /update). Vazio = resumo não encontrado.
+    A linha separadora (`| :-: | :-: |`, `| --- |`…) nunca é dado: sem isso, `:-:` virava o valor do cabeçalho."""
     rows = []
     for ln in text.splitlines():
         ln = ln.strip()
         if not ln.startswith("|"):
             continue
         cells = [c.strip() for c in re.split(r"(?<!\\)\|", ln.strip("|"))]
-        if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+        if all(SEP_CELL.fullmatch(c) for c in cells if c):
             continue
         rows.append(cells)
     by_label = {norm(lab).lower(): k for k, lab in HEAD + BODY}

@@ -133,7 +133,10 @@ somente-leitura para o mundo.
      que fazer e não fazer e por quê, escrito pelo agente na criação a partir de
      tudo que há no Brain; depois de criado é **de quem edita no Drive** — o agente
      só deixa **sugestões** ali (`writeMode = SUGGEST`). Nunca move nem
-     compartilha o doc, e só renomeia ou apaga no **fecho** (abaixo). Arquivo
+     compartilha o doc, e só renomeia ou apaga no **fecho** (abaixo) ou para
+     acompanhar o título da OPP no Brain (`oppdrive renamed`: a pasta volta a
+     `OPP-####: título` e o one-pager a `One-pager — OPP-####: título`, com o
+     `[Done] ` já aplicado; sem gate, só na sessão interativa — o headless só lista). Arquivo
      relacionado entra na tabela, com o link — o cérebro não copia, não move e não
      cria atalho.
    - **Fecho (gate por oportunidade):** oportunidade `entregue` ganha `[Done] ` na
@@ -148,9 +151,13 @@ somente-leitura para o mundo.
      sobrescreve — `oppdrive sync --snapshot` grava uma `ASK-####` (o Brain vale /
      o doc vale) e o dono responde na TUI; o agente aplica a resposta.
    - O one-pager é vigiado (`drive-doc`): o `/update` relê quando muda; o que
-     o dono escreveu lá é `[doc]`.
+     o dono escreveu lá é `[doc]`. O `record` cria essa fonte sozinho (também no
+     agente e no noturno) com o id que o agente declarou, sem conferir no Drive;
+     re-apontar uma fonte que já existe é do dono (`./brain watch edit`). A fonte é parte do `record` e a porta a grava
+     até no noturno — só as duas dela (`oppdrive`, a raiz; `one-pager-opp-####`,
+     o one-pager registrado); o resto do `watch.toml` segue do dono.
    - Cada pasta, doc, Resumo escrito, sugestão e fecho vira evento (`oppdrive record`,
-     `oppdrive synced`, `oppdrive suggested`, `oppdrive close`/`closed`); o CLI recusa pasta fora da raiz,
+     `oppdrive synced`, `oppdrive suggested`, `oppdrive renamed`, `oppdrive close`/`closed`); o CLI recusa pasta fora da raiz,
      segundo one-pager e fecho sem o ok do dono.
 7. **Sugestões e bugs (GitHub issues)** — `brain feedback`. Toda sugestão ou bug do
    próprio cérebro vira uma issue no repo público do framework (`[feedback].repo`), com o

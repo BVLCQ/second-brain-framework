@@ -33,6 +33,10 @@ class OppDriveTests(unittest.TestCase):
         env.pop("BRAIN_NIGHTLY", None)
         return subprocess.run([sys.executable, str(ROOT / "brain"), *a], capture_output=True, text=True, env=env)
 
+    def _run_env(self, td, env_extra, *a):
+        env = {**os.environ, "BRAIN_HOME": td, **env_extra}
+        return subprocess.run([sys.executable, str(ROOT / "brain"), *a], capture_output=True, text=True, env=env)
+
     def _ok(self, td, *a):
         r = self._run(td, *a)
         self.assertEqual(r.returncode, 0, f"{a}: {r.stderr}")
@@ -253,6 +257,147 @@ class OppDriveTests(unittest.TestCase):
         self.assertEqual(sum("tableRange" in r.get("updateTableCellStyle", {}) for r in rs), 2)   # uma faixa por tabela
         self.assertEqual(onepager.u16("é𝄞"), 3)
 
+    def test_google_export_separator_row_is_not_data(self):
+        """Export do Google Docs: cabeçalho, depois `| :-: | :-: |` — a linha separadora não é valor de campo."""
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._linked(td)
+            detail, plan = self._write(td, "d.md", "### Proposta\n- fila única\n"), Path(td) / "plan.json"
+            self._ok(td, "oppdrive", "build", "OPP-0001", "--detail", str(detail), "--end", "2", "--out", str(plan))
+            self._ok(td, "oppdrive", "synced", "OPP-0001", "--plan", str(plan))
+            f = json.loads(plan.read_text())["fields"]
+            for sep in (":-:", ":--", "--:", " --- ", ":-"):
+                snap = (f"| Área | Tipo | Status |\n| {sep} | {sep} | {sep} |\n| {f['area']} | {f['tipo']} | {f['status']} |\n\n"
+                        f"| Problema | {f['problema']} |\n| {sep} | {sep} |\n| Ganho esperado | {f['ganho']} |\n")
+                parsed = onepager.parse_markdown(snap)
+                self.assertEqual((parsed["area"], parsed["status"], parsed["problema"]),
+                                 (f["area"], f["status"], "triagem manual"), sep)
+                out = json.loads(self._ok(td, "oppdrive", "sync", "OPP-0001", "--snapshot",
+                                          str(self._write(td, "snap.md", snap)), "--json"))
+                self.assertEqual((out["state"], out["divergent"], out.get("ask")), ("ok", [], None), sep)
+            self.assertEqual(json.loads(self._ok(td, "ask", "list", "--open", "--json")), [])   # nenhuma pergunta falsa
+
+    def test_record_in_headless_agent_keeps_watch_source(self):
+        """Noturno/⚡ (BRAIN_AGENT + BRAIN_NIGHTLY): `record` grava a fonte da própria porta; o resto do watch segue do dono."""
+        for flags in ({"BRAIN_AGENT": "1"}, {"BRAIN_AGENT": "1", "BRAIN_NIGHTLY": "1"}):
+            with self.subTest(**flags), tempfile.TemporaryDirectory() as td:
+                self._setup(td)
+                run = lambda *a: self._run_env(td, flags, *a)   # noqa: E731
+                r = run("oppdrive", "record", "OPP-0001", "--folder", PASTA, "--parent", RAIZ)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("fonte oppdrive", r.stdout)
+                r = run("oppdrive", "record", "OPP-0001", "--onepager", DOC, "--parent", PASTA)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("one-pager-opp-0001", r.stdout)
+                srcs = {w["key"]: w for w in json.loads(self._ok(td, "watch", "list", "--json"))}
+                self.assertEqual((srcs["oppdrive"]["folder"], srcs["one-pager-opp-0001"]["doc"],
+                                  srcs["one-pager-opp-0001"]["link"]), (RAIZ, DOC, "OPP-0001"))
+                # a CLI `watch` continua do dono, e a porta não abre outra fonte nem outro doc
+                self.assertEqual(run("watch", "add", "outra", "--kind", "gmail").returncode, 4)
+                from brainlib import util, watch
+                b = _brain_of(td)
+                for key, doc in (("slack-x", None), ("one-pager-opp-0001", OUTRA), ("one-pager-opp-0009", DOC)):
+                    with self.assertRaises(util.BrainError):
+                        watch.door_source(b, key, doc=doc)
+                self.assertIn("✓", self._ok(td, "validate"))
+
+    def test_headless_door_never_repoints_existing_source(self):
+        """Headless: a porta cria a fonte, mas nunca re-aponta uma que já existe (outro doc ou outro kind)."""
+        flags = {"BRAIN_AGENT": "1", "BRAIN_NIGHTLY": "1"}
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._ok(td, "oppdrive", "record", "OPP-0001", "--folder", PASTA, "--parent", RAIZ)
+            self._ok(td, "watch", "add", "one-pager-opp-0001", "--kind", "drive-doc", "--set", f"doc={OUTRA}",
+                     "--set", "link=OPP-0001")                                    # o dono já vigia outro doc
+            r = self._run_env(td, flags, "oppdrive", "record", "OPP-0001", "--onepager", DOC, "--parent", PASTA)
+            self.assertEqual(r.returncode, 4, r.stdout)
+            self.assertIn("re-apontar é do dono", r.stderr)
+            self.assertEqual(self._status(td)["onepager"], None)                  # nada no ledger
+            srcs = {w["key"]: w for w in json.loads(self._ok(td, "watch", "list", "--json"))}
+            self.assertEqual(srcs["one-pager-opp-0001"]["doc"], OUTRA)            # a fonte do dono ficou como estava
+
+    def test_only_door_source_passes_door_flag(self):
+        """Guarda: `_door=` (o atalho do portão de dono no watch) só sai de `watch.door_source`."""
+        import ast
+        hits = set()
+        for f in sorted((ROOT / "brainlib").rglob("*.py")):
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+            for fn in ast.walk(tree):
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for n in ast.walk(fn):
+                        if isinstance(n, ast.Call) and any(k.arg == "_door" for k in n.keywords):
+                            hits.add((f.relative_to(ROOT).as_posix(), fn.name))
+        self.assertEqual(hits, {("brainlib/watch.py", "door_source")})
+
+    def test_record_checks_watch_before_ledger(self):
+        """watch.toml que não dá para escrever: o `record` recusa antes de gravar — nunca one-pager sem vigia."""
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._ok(td, "oppdrive", "record", "OPP-0001", "--folder", PASTA, "--parent", RAIZ)
+            wt = Path(td) / "config" / "watch.toml"
+            good = wt.read_text()
+            wt.write_text(good + "\n[[source\n", "utf-8")                  # quebrado: a porta não consegue gravar
+            r = self._run(td, "oppdrive", "record", "OPP-0001", "--onepager", DOC, "--parent", PASTA)
+            self.assertEqual(r.returncode, 4)
+            self.assertIn("nada gravado", r.stderr)
+            self.assertIn("./brain watch add one-pager-opp-0001 --kind drive-doc", r.stderr)   # o que o dono roda
+            self.assertEqual(self._status(td)["onepager"], None)            # nada no ledger
+            wt.write_text(good, "utf-8")
+            from brainlib import watch
+            cmd = watch.door_command(watch.door_fields(_brain_of(td), "one-pager-opp-0001", DOC), "one-pager-opp-0001")
+            self.assertEqual(cmd, f"./brain watch add one-pager-opp-0001 --kind drive-doc --set doc={DOC} "
+                                  "--set link=OPP-0001 --note \"one-pager de OPP-0001\"")
+            self._ok(td, "oppdrive", "record", "OPP-0001", "--onepager", DOC, "--parent", PASTA)
+            self.assertEqual(self._status(td)["onepager"], DOC)
+
+    def test_related_promoted_shows_one_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._ok(td, "opportunity", "add", "Fila única", "--area", "operacoes", "--by", "owner")
+            self._ok(td, "opportunity", "promote", "OPP-0001", "--level", "deliverable", "--project", "PROJ-1", "--approval", "ok")
+            self._ok(td, "opportunity", "promote", "OPP-0002", "--level", "project", "--goal", "GOAL-1", "--approval", "ok")
+            b = _brain_of(td)
+            deliv = onepager.fields(b, "OPP-0001")[1]["relacionado"]
+            self.assertRegex(deliv, r"^Entregável — PROJ-1\.\d+: Roteamento de tickets — em PROJ-1: Projeto$")
+            self.assertEqual(deliv.count("PROJ-1."), 1)                      # um ID só, sem `PROJ-1.3: PROJ-1.3 …`
+            proj = onepager.fields(b, "OPP-0002")[1]["relacionado"]
+            self.assertRegex(proj, r"^Projeto — PROJ-\d+: Fila única$")       # sem progresso: sem `— —` no fim
+
+    def test_rename_follows_opportunity_title(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._linked(td)
+            self.assertEqual(self._status(td)["rename"], [])
+            self._ok(td, "opportunity", "update", "OPP-0001", "--title", "Roteamento automático", "--by", "owner")
+            ren = self._status(td)["rename"]
+            self.assertEqual([(i["kind"], i["fileId"], i["body"]) for i in ren],
+                             [("pasta", PASTA, {"name": "OPP-0001: Roteamento automático"}),
+                              ("one-pager", DOC, {"name": "One-pager — OPP-0001: Roteamento automático"})])
+            self.assertIn("2 a renomear", self._ok(td, "oppdrive", "status", "--pending"))
+            # headless só lista; nome que não é o do Brain e arquivo de fora: recusados
+            r = self._run_env(td, {"BRAIN_AGENT": "1", "BRAIN_NIGHTLY": "1"}, "oppdrive", "renamed", "OPP-0001", "--file", PASTA)
+            self.assertEqual(r.returncode, 4)
+            self.assertEqual(self._run(td, "oppdrive", "renamed", "OPP-0001", "--file", PASTA, "--name", "outro").returncode, 4)
+            self.assertEqual(self._run(td, "oppdrive", "renamed", "OPP-0001", "--file", OUTRA).returncode, 4)
+            self._ok(td, "oppdrive", "renamed", "OPP-0001", "--file", PASTA)
+            self._ok(td, "oppdrive", "renamed", "OPP-0001", "--file", DOC, "--name", "One-pager — OPP-0001: Roteamento automático")
+            st = self._status(td)
+            self.assertEqual((st["rename"], st["folder"], st["onepager"]), ([], PASTA, DOC))
+            o = _brain_of(td).state.opportunities["OPP-0001"]
+            self.assertEqual({d.kind: (d.title, d.watch) for d in o.docs},
+                             {"pasta": ("OPP-0001: Roteamento automático", False),
+                              "one-pager": ("One-pager — OPP-0001: Roteamento automático", True)})
+            # depois do fecho, o [Done] fica na frente do nome novo
+            self._ok(td, "opportunity", "status", "OPP-0001", "entregue", "--by", "owner")
+            self._ok(td, "oppdrive", "close", "OPP-0001", "--approval", "ok")
+            for f in (PASTA, DOC):
+                self._ok(td, "oppdrive", "closed", "OPP-0001", "--file", f, "--action", "rename")
+            self.assertEqual(self._status(td)["rename"], [])
+            self._ok(td, "opportunity", "update", "OPP-0001", "--title", "Roteador", "--by", "owner")
+            self.assertEqual([i["name"] for i in self._status(td)["rename"]],
+                             ["[Done] OPP-0001: Roteador", "[Done] One-pager — OPP-0001: Roteador"])
+            self.assertIn("✓", self._ok(td, "validate"))
+
     def test_door_tools_only_when_enabled(self):
         cfg = {"runner": {"allow": []}, "oppdrive": {"enabled": True, "root": RAIZ, "tools": TOOLS}}
         self.assertEqual(runner.door_allow(cfg), TOOLS)
@@ -263,16 +408,12 @@ class OppDriveTests(unittest.TestCase):
 
 class OppDriveCloseTests(unittest.TestCase):
     """Fecho no Drive (gate por OPP): entregue → [Done] no nome; descartada → lixeira. Nunca no noturno nem pelo agente."""
-    _run, _ok, _setup = OppDriveTests._run, OppDriveTests._ok, OppDriveTests._setup
+    _run, _ok, _setup, _run_env = OppDriveTests._run, OppDriveTests._ok, OppDriveTests._setup, OppDriveTests._run_env
 
     def _with_docs(self, td):
         self._setup(td)
         self._ok(td, "oppdrive", "record", "OPP-0001", "--folder", PASTA, "--parent", RAIZ)
         self._ok(td, "oppdrive", "record", "OPP-0001", "--onepager", DOC, "--parent", PASTA)
-
-    def _run_env(self, td, env_extra, *a):
-        env = {**os.environ, "BRAIN_HOME": td, **env_extra}
-        return subprocess.run([sys.executable, str(ROOT / "brain"), *a], capture_output=True, text=True, env=env)
 
     def test_close_refuses_open_opportunity(self):
         with tempfile.TemporaryDirectory() as td:

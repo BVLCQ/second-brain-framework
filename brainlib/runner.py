@@ -52,7 +52,8 @@ HEADLESS_ENV_DENIES: tuple[str, ...] = (
     "Bash(*env -u*)",
     "Bash(printenv*)",
 )
-# O agente headless não reescreve o universo observável (#224).
+# O agente headless não reescreve o universo observável (#224). Exceção estreita: a porta 6 cria a própria fonte do
+# one-pager e da raiz pelo `oppdrive record` (`watch.door_source`); re-apontar fonte que já existe segue com o dono.
 WATCH_MUTATION_DENIES: tuple[str, ...] = (
     "Bash(./brain watch add*)",
     "Bash(./brain watch edit*)",

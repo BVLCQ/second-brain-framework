@@ -35,7 +35,8 @@ O one-pager tem duas metades (`brainlib/onepager.py`):
   e só por `replaceNamedRangeContent` nos intervalos `brain:*` que o CLI monta. Nunca escreva fora deles.
 - **Detalhamento** — você escreve na criação; depois é de quem edita: só `writeMode: SUGGEST`.
 - **Fontes** — subpasta `Fontes` dentro da pasta da OPP, com cópia dos **documentos** que sustentam a oportunidade (passo 6b).
-Nunca mova nem compartilhe o doc, nem crie atalho; renomear e apagar, só no **Fecho** (abaixo). Nada fora da raiz.
+Nunca mova nem compartilhe o doc, nem crie atalho; renomear e apagar, só no **Fecho** (abaixo) ou para acompanhar o
+título da OPP (passo 7b). Nada fora da raiz.
 
 **Quem lê não tem acesso ao Brain nem ao conteúdo dele.** Valem para o Resumo, o Detalhamento e as sugestões:
 - **Todo ID aparece como `ID: Título`** (`OPP-0023: Criar atribuição automática de tickets vinculados`), nunca o ID solto.
@@ -47,14 +48,19 @@ Nunca mova nem compartilhe o doc, nem crie atalho; renomear e apagar, só no **F
   Slack, nota e conector também só entram por menção.
 
 1. `./brain oppdrive status --pending --json` → `root` e, por OPP, `todo` (`pasta`, `one-pager`, `fontes`), `template`
-   (`antigo`/`novo`), `related` sem `in_onepager`, `upload` (documentos a enviar para a pasta Fontes), `too_big` e `mention`.
+   (`antigo`/`novo`), `related` sem `in_onepager`, `upload` (documentos a enviar para a pasta Fontes), `too_big`, `mention`
+   e `rename` (pasta/one-pager cujo nome não acompanha mais o título da OPP — passo 7b).
 2. **Pasta** (`todo` tem `pasta`): procure antes (`search_files`: `parentId = '<root>' and title = '<folder_title>'`,
    `excludeContentSnippets`) — se já existir, só registre. Senão, `create_file` com `title = folder_title`,
    `contentMimeType = application/vnd.google-apps.folder`, `parentId = root`. Registre com o `parentId` que o Drive devolveu:
    `./brain oppdrive record OPP-#### --folder <id> --parent <parentId>` (o CLI recusa pasta fora da raiz).
-3. **One-pager novo** (`todo` tem `one-pager`, pasta já existe): `create_file` com `title = "One-pager — <folder_title>"`,
+3. **One-pager novo** (`todo` tem `one-pager`, pasta já existe): procure antes (`search_files`: `parentId = '<pasta da OPP>'
+   and title = 'One-pager — <folder_title>'`) — se já existir (uma rodada anterior criou e o `record` recusou), só registre.
+   Senão, `create_file` com `title = "One-pager — <folder_title>"`,
    `contentMimeType = application/vnd.google-apps.document` (sem conteúdo), `parentId` = pasta da OPP; registre com
-   `./brain oppdrive record OPP-#### --onepager <id> --parent <parentId>` (uma vez só). Depois siga o passo 4 com `--end 2`.
+   `./brain oppdrive record OPP-#### --onepager <id> --parent <parentId>` (uma vez só). O `record` também põe o doc no
+   `watch.toml` (`one-pager-opp-####`), inclusive no noturno; se recusar por causa do `watch.toml`, nada foi gravado —
+   conte no recibo com a linha `./brain watch add …` que o erro mostra, para o dono. Depois siga o passo 4 com `--end 2`.
 4. **Escrever o doc inteiro** (one-pager novo, ou `template: antigo`):
    - **Detalhamento**: leia tudo que o Brain tem da OPP — `opportunity show`, artefatos das evidências, ações e decisões
      ligadas (`./brain search "<tema>"`), processo e projeto — e escreva em `<scratch>/OPP-####.md` (Markdown simples:
@@ -108,8 +114,16 @@ Nunca mova nem compartilhe o doc, nem crie atalho; renomear e apagar, só no **F
    só sugestão, `update_doc` com `writeControl: {"writeMode": "SUGGEST"}`, trecho curto com a fonte, no fim da subseção
    certa. Registre `./brain oppdrive suggested OPP-#### --doc <one-pager> --what "…"`. Não reescreva seções inteiras; não
    sugira de novo o que o dono já recusou (sugestão sumiu e o texto não entrou).
+7b. **Nome acompanha o título** (`rename` não vazio: o dono mudou o título com `opportunity update --title`). Renomear
+   para o título do Brain é manter o que o cérebro criou — sem gate —, mas a ferramenta que renomeia é a do fecho
+   (`[oppdrive].close_tools`), que só a sessão interativa recebe. **Headless (noturno, ⚡): só conte no recibo.** Na
+   sessão interativa, por item: leia o nome atual no Drive; se ainda é o da porta (`OPP-####: …` / `One-pager — OPP-####: …`,
+   com ou sem `[Done] `), `files.update` com o `body` do item; se alguém pôs outro nome, não mexa: `ask add`
+   (`--kind confirmacao`). Registre `./brain oppdrive renamed OPP-#### --file <id>` (o CLI recusa nome que não seja o
+   esperado, arquivo de fora e o headless).
 8. Recibo: `pastas criadas: N · one-pagers escritos: N · resumos atualizados: N · fontes enviadas: N · perguntas: N · sugestões: N` com os links.
    Acrescente `a fechar: N` (`./brain oppdrive close --json`: entregues e descartadas com pasta ainda aberta) — só lista; quem aprova é o dono.
+   E `a renomear: N` (itens de `rename` no `status`; no headless, só a contagem).
 
 ### Fecho — [Done] e lixeira (gate por oportunidade, nunca no noturno)
 
