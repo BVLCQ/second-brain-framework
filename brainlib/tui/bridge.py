@@ -108,7 +108,7 @@ def _env(inst) -> dict:
 
 
 def _agent_env(inst) -> dict:
-    return {**_env(inst), "BRAIN_AGENT": "1"}
+    return runner.agent_env(inst.cfg, {**_env(inst), "BRAIN_AGENT": "1"})
 
 
 _SECRET_TO_ENV = {"--key": "BRAIN_KEY", "--emb-key": "BRAIN_EMB_KEY", "--reranker-key": "BRAIN_RERANKER_KEY"}

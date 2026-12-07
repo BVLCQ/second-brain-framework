@@ -214,6 +214,33 @@ class OpenRunnerTests(unittest.TestCase):
                 self.assertNotIn("Bash", call["cmd"])
                 self.assertIn("Bash(./brain *)", call["cmd"])
 
+    def test_claude_config_dir_reaches_every_agent_env(self):
+        """`[runner].claude_config_dir` vira CLAUDE_CONFIG_DIR no noturno, na sonda e no TUI; vazio não mexe."""
+        with tempfile.TemporaryDirectory() as td:
+            b = _make_brain(Path(td), '\n[runner]\nagent = "claude"\nclaude_config_dir = "~/.claude-cerebro"\n')
+            want = str(Path("~/.claude-cerebro").expanduser())
+            seen: list[dict] = []
+
+            def fake_run(cmd, **kw):
+                seen.append(dict(kw["env"]))
+                return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+            with mock.patch.object(runner.shutil, "which", side_effect={"claude": "/bin/claude"}.get):
+                runner.run_agent(b, run=fake_run)
+                runner.probe("claude", b.inst.cfg, cwd=b.inst.root, run=fake_run)
+            self.assertEqual([e.get("CLAUDE_CONFIG_DIR") for e in seen], [want, want])
+            self.assertEqual(bridge._agent_env(b.inst).get("CLAUDE_CONFIG_DIR"), want)
+            self.assertIn(f"CLAUDE_CONFIG_DIR={want} claude auth login", runner.login_hint("claude", b.inst.cfg))
+
+        with tempfile.TemporaryDirectory() as td:
+            inst = _make_inst(Path(td), '\n[runner]\nagent = "claude"\n')
+            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "/ja/definido"}):
+                self.assertEqual(runner.agent_env(inst.cfg).get("CLAUDE_CONFIG_DIR"), "/ja/definido")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                self.assertNotIn("CLAUDE_CONFIG_DIR", runner.agent_env(inst.cfg))
+            self.assertEqual(runner.login_hint("claude", inst.cfg), runner.LOGIN_HINT["claude"])
+
     def test_bridge_run_agent_sets_brain_agent_env_for_claude_and_non_claude(self):
         with tempfile.TemporaryDirectory() as td:
             inst = _make_inst(Path(td), '\n[runner]\nagent = "agy"\n')

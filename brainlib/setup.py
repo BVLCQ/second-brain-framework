@@ -1908,7 +1908,7 @@ def _run_runner(brain, ui) -> None:
                 ui.say(f"✓ {agent} respondeu")
             else:
                 ui.say(f"⚠ {agent} não respondeu: {pr['reason']}"
-                       + (f" — faça o login: {runner.LOGIN_HINT[agent]}" if pr["auth"] else ""))
+                       + (f" — faça o login: {runner.login_hint(agent, brain.inst.cfg)}" if pr["auth"] else ""))
                 if not ui.confirm("Gravar mesmo assim? (o noturno tenta o próximo agente se este falhar)", False):
                     ui.say(f"runner mantido: {cur}")
                     return
