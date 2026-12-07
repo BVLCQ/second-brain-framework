@@ -443,7 +443,10 @@ def cmd(args, b: Brain) -> None:
             if kind == "pasta" and src:
                 extra = f"\n  ↳ fonte {SOURCE_KEY} no watch.toml: o /update desce nas pastas de oportunidade"
             if kind == "one-pager":
-                extra = f"\n  ↳ fonte {wkey} no watch.toml: o /update relê quando o doc mudar"
+                have = next((x for x in watch.list_sources(b.inst) if x.get("key") == wkey), {})
+                extra = (f"\n  ↳ fonte {wkey} no watch.toml está desligada pelo dono: o /update não relê o doc"
+                         if have.get("enabled") is False else
+                         f"\n  ↳ fonte {wkey} no watch.toml: o /update relê quando o doc mudar")
         _out(args, ev, f"✓ {o.id} · {kind} {ref}{extra}")
     elif c == "renamed":
         root(b)
@@ -464,7 +467,7 @@ def cmd(args, b: Brain) -> None:
         d = next(d for d in o.docs if d.ref == ref)
         args.source = args.source or f"drive:{ref}"
         data = {"target": o.id, "kind": d.kind, "ref": ref, "title": item["name"], "watch": d.watch or None,
-                "renamed_from": item["from"]}
+                "renamed_from": item["from"] or "(sem nome)"}
         ev = b.record_one(_common({"type": "doc.linked", "data": data}, args))
         _out(args, ev, f"✓ {o.id} · {d.kind} {ref} renomeado para {item['name']!r}")
     elif c == "close":

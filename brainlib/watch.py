@@ -820,9 +820,16 @@ def door_source(brain, key: str, *, doc: str | None = None, check_only: bool = F
     fields = door_fields(brain, key, doc)
     have = next((s for s in list_sources(brain.inst) if s.get("key") == key), None)   # watch.toml inválido: recusa aqui
     diff = {k: v for k, v in fields.items() if k != "note" and have.get(k) != v} if have else fields
+    if have and diff and (util.is_agent() or util.is_nightly()):   # headless cria; re-apontar ou trocar kind é do dono
+        if key != DOOR_ROOT_KEY or set(diff) - {"folder"}:
+            raise util.BrainError(f"{key}: a fonte já existe com outro {', '.join(sorted(diff))} — re-apontar é do dono "
+                                  f"(`./brain watch edit {key} …`); nada gravado", code=4)
     if check_only:
         p = path(brain.inst)
-        if diff and not os.access(p if p.exists() else p.parent, os.W_OK):
+        d = p.parent                                    # o atomic_write troca o arquivo: quem manda é a pasta
+        while not d.exists() and d != d.parent:
+            d = d.parent
+        if diff and not os.access(d, os.W_OK | os.X_OK):
             raise util.BrainError(f"{util.relpath(p, brain.inst.root)} sem permissão de escrita — nada gravado; "
                                   f"o dono roda: {door_command(fields, key)}", code=4)
         return None

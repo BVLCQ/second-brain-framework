@@ -301,6 +301,34 @@ class OppDriveTests(unittest.TestCase):
                         watch.door_source(b, key, doc=doc)
                 self.assertIn("✓", self._ok(td, "validate"))
 
+    def test_headless_door_never_repoints_existing_source(self):
+        """Headless: a porta cria a fonte, mas nunca re-aponta uma que já existe (outro doc ou outro kind)."""
+        flags = {"BRAIN_AGENT": "1", "BRAIN_NIGHTLY": "1"}
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._ok(td, "oppdrive", "record", "OPP-0001", "--folder", PASTA, "--parent", RAIZ)
+            self._ok(td, "watch", "add", "one-pager-opp-0001", "--kind", "drive-doc", "--set", f"doc={OUTRA}",
+                     "--set", "link=OPP-0001")                                    # o dono já vigia outro doc
+            r = self._run_env(td, flags, "oppdrive", "record", "OPP-0001", "--onepager", DOC, "--parent", PASTA)
+            self.assertEqual(r.returncode, 4, r.stdout)
+            self.assertIn("re-apontar é do dono", r.stderr)
+            self.assertEqual(self._status(td)["onepager"], None)                  # nada no ledger
+            srcs = {w["key"]: w for w in json.loads(self._ok(td, "watch", "list", "--json"))}
+            self.assertEqual(srcs["one-pager-opp-0001"]["doc"], OUTRA)            # a fonte do dono ficou como estava
+
+    def test_only_door_source_passes_door_flag(self):
+        """Guarda: `_door=` (o atalho do portão de dono no watch) só sai de `watch.door_source`."""
+        import ast
+        hits = set()
+        for f in sorted((ROOT / "brainlib").rglob("*.py")):
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+            for fn in ast.walk(tree):
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for n in ast.walk(fn):
+                        if isinstance(n, ast.Call) and any(k.arg == "_door" for k in n.keywords):
+                            hits.add((f.relative_to(ROOT).as_posix(), fn.name))
+        self.assertEqual(hits, {("brainlib/watch.py", "door_source")})
+
     def test_record_checks_watch_before_ledger(self):
         """watch.toml que não dá para escrever: o `record` recusa antes de gravar — nunca one-pager sem vigia."""
         with tempfile.TemporaryDirectory() as td:

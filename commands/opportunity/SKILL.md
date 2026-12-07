@@ -54,7 +54,9 @@ título da OPP (passo 7b). Nada fora da raiz.
    `excludeContentSnippets`) — se já existir, só registre. Senão, `create_file` com `title = folder_title`,
    `contentMimeType = application/vnd.google-apps.folder`, `parentId = root`. Registre com o `parentId` que o Drive devolveu:
    `./brain oppdrive record OPP-#### --folder <id> --parent <parentId>` (o CLI recusa pasta fora da raiz).
-3. **One-pager novo** (`todo` tem `one-pager`, pasta já existe): `create_file` com `title = "One-pager — <folder_title>"`,
+3. **One-pager novo** (`todo` tem `one-pager`, pasta já existe): procure antes (`search_files`: `parentId = '<pasta da OPP>'
+   and title = 'One-pager — <folder_title>'`) — se já existir (uma rodada anterior criou e o `record` recusou), só registre.
+   Senão, `create_file` com `title = "One-pager — <folder_title>"`,
    `contentMimeType = application/vnd.google-apps.document` (sem conteúdo), `parentId` = pasta da OPP; registre com
    `./brain oppdrive record OPP-#### --onepager <id> --parent <parentId>` (uma vez só). O `record` também põe o doc no
    `watch.toml` (`one-pager-opp-####`), inclusive no noturno; se recusar por causa do `watch.toml`, nada foi gravado —
