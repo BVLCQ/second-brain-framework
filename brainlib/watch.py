@@ -527,8 +527,9 @@ def github_scope_path(inst, raw: str) -> Path | None:
     return resolved
 
 
-def add(inst, key: str, fields: dict) -> dict:
-    _forbid_nightly("add")
+def add(inst, key: str, fields: dict, *, _door: bool = False) -> dict:
+    if not _door:                       # `_door`: só `door_source` (porta 6, já aprovada pelo dono), nunca a CLI `watch`
+        _forbid_nightly("add")
     if not KEY_RE.match(key or ""):
         raise util.BrainError(f"key inválida: {key!r} (minúsculas, números, '.', '_' e '-'; ex.: slack-time-dados)", code=4)
     f = _clean(fields)
@@ -547,8 +548,10 @@ def add(inst, key: str, fields: dict) -> dict:
     return {"key": key, **f}
 
 
-def edit(inst, key: str, set_: dict | None = None, unset: list[str] | None = None, rename: str | None = None) -> dict:
-    _forbid_nightly("edit")
+def edit(inst, key: str, set_: dict | None = None, unset: list[str] | None = None, rename: str | None = None,
+         *, _door: bool = False) -> dict:
+    if not _door:
+        _forbid_nightly("edit")
     lines = _lines(_read(inst))
     blk = _find(_blocks(lines), key)
     changes = _clean(set_ or {})
@@ -768,6 +771,64 @@ def unlink_playbook(brain, target: str, ref: str) -> bool:
     remove(brain.inst, src["key"])
     forget(brain, src["key"])
     return True
+
+
+DOOR_ROOT_KEY = "oppdrive"
+_DOOR_ONEPAGER = re.compile(r"one-pager-(opp-\d{1,5})")
+
+
+def door_fields(brain, key: str, doc: str | None = None) -> dict:
+    """Campos de uma fonte que a porta 6 (oppdrive, aprovada pelo dono uma vez) mantém sozinha — inclusive no agente
+    e no noturno. Só duas: `oppdrive` (a raiz, de `[oppdrive].root`) e `one-pager-opp-####` (drive-doc do one-pager
+    registrado da própria OPP). Os campos saem do config e do ledger, nunca de quem chama: `doc` só serve para a checagem
+    antes do `record` (o doc ainda não está no ledger) e, se a OPP já tem one-pager, precisa ser ele."""
+    cfg = brain.inst.cfg.get("oppdrive") or {}
+    if not cfg.get("enabled"):
+        raise util.BrainError("porta oppdrive desligada: o agente não mexe no watch.toml", code=4)
+    if key == DOOR_ROOT_KEY:
+        rid = drive_doc_id(cfg.get("root", ""))
+        if not rid:
+            raise util.BrainError("[oppdrive].root vazio ou inválido", code=4)
+        return {"kind": "drive", "folder": rid, "note": "pastas de oportunidade (porta 6)"}
+    m = _DOOR_ONEPAGER.fullmatch(key or "")
+    if not m:
+        raise util.BrainError(f"{key!r} não é fonte da porta 6 — mudar o watch.toml é do dono (`./brain watch …`)", code=4)
+    oid = m.group(1).upper()
+    o = brain.state.opportunities.get(oid)
+    if o is None:
+        raise util.BrainError(f"oportunidade {oid} não existe", code=3)
+    linked = [d.ref for d in o.docs if d.kind == "one-pager" and drive_doc_id(d.ref)]
+    want = drive_doc_id(doc or "") if doc else (linked[0] if linked else None)
+    if not want or (linked and want not in linked):
+        raise util.BrainError(f"{key}: só o one-pager registrado da {oid} ({linked[0] if linked else 'nenhum'}) — "
+                              "nada gravado no watch.toml", code=4)
+    fields = {"kind": DRIVE_DOC, "doc": want, "link": oid, "note": f"one-pager de {oid}"}
+    check_fields(brain, fields)
+    return fields
+
+
+def door_command(fields: dict, key: str) -> str:
+    """A linha `./brain watch add …` que o dono roda se a porta não conseguiu gravar a fonte."""
+    rest = " ".join(f"--set {k}={v}" for k, v in fields.items() if k not in ("kind", "note"))
+    return f"./brain watch add {key} --kind {fields['kind']} {rest} --note \"{fields['note']}\""
+
+
+def door_source(brain, key: str, *, doc: str | None = None, check_only: bool = False) -> dict | None:
+    """Cria ou alinha a fonte da porta 6 (`door_fields`) sem o portão de dono presente do `watch add/edit`.
+    `check_only`: confere antes de o `record` gravar o evento (watch.toml legível, gravável, fonte cabível) — assim
+    o ledger nunca fica com o one-pager e sem a vigia. Devolve a fonte gravada, ou None se já estava certa."""
+    fields = door_fields(brain, key, doc)
+    have = next((s for s in list_sources(brain.inst) if s.get("key") == key), None)   # watch.toml inválido: recusa aqui
+    diff = {k: v for k, v in fields.items() if k != "note" and have.get(k) != v} if have else fields
+    if check_only:
+        p = path(brain.inst)
+        if diff and not os.access(p if p.exists() else p.parent, os.W_OK):
+            raise util.BrainError(f"{util.relpath(p, brain.inst.root)} sem permissão de escrita — nada gravado; "
+                                  f"o dono roda: {door_command(fields, key)}", code=4)
+        return None
+    if have is None:
+        return add(brain.inst, key, fields, _door=True)
+    return edit(brain.inst, key, diff, _door=True) if diff else None
 
 
 def parse_pairs(items: list[str] | None) -> dict:

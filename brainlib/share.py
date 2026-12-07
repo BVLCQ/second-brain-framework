@@ -213,7 +213,7 @@ def _sections_opportunity(brain, m: dict, oid: str) -> tuple[str, list, list[str
                        f" — em {o['project']} {o['project_title'] or ''}")
     elif o["project"]:
         related.append(f"Projeto: {o['project_title']}" + (f" — {planning.format_progress(o['project_progress'])}"
-                                                           if o["project_progress"] else ""))
+                                                           if (o["project_progress"] or {}).get("pct") is not None else ""))
     sections = [("", intro), ("Problema", [o["problem"]] if o["problem"] else ["não consta"]),
                 ("Sugestão", [o["suggestion"]] if o["suggestion"] else ["não consta"]),
                 ("Ganho esperado", gain or ["não consta"]), ("Prioridade", prio), ("Relacionado", related),
