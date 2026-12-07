@@ -35,7 +35,8 @@ DEFAULTS: dict = {
     "publish": {"destinations": []},       # ["slack:#seu-canal", "drive:<folder-id>"]
     "oppdrive": {"enabled": False,         # porta das pastas de oportunidade (AGENTS.md, porta 6)
                  "root": "",               # id/URL da pasta-raiz no Drive: o agente só cria DENTRO dela
-                 "tools": []},             # ferramentas MCP da porta liberadas ao agente headless (criar arquivo, sugerir no Docs)
+                 "tools": [],              # ferramentas MCP da porta liberadas ao agente headless (criar arquivo, sugerir no Docs)
+                 "close_tools": []},       # fecho ([Done]/lixeira): só na sessão interativa, nunca no noturno nem nas ações ⚡
     "feedback": {"repo": "BVLCQ/second-brain-framework", "allow_hosts": []},   # porta 7: sugestões/bugs viram issues aqui (token GITHUB_TOKEN em config/.env)
     "memory": {
         "engine": "none",                  # "hindsight" quando o servidor estiver no ar

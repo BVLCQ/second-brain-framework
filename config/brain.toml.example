@@ -52,6 +52,10 @@ root = ""                       # id ou URL da pasta-raiz ("Oportunidades")
 # a de criar arquivo do Drive, a de ler/atualizar doc do Docs e a de busca. `brain agent allow` não libera escrita
 # externa — só esta lista, editada à mão pelo dono.
 tools = []
+# Fecho (`brain oppdrive close`: [Done] no nome da entregue, lixeira para a descartada): a ferramenta do Drive que
+# atualiza nome/lixeira do arquivo. Vai só para a sessão interativa, com o dono presente — o headless a tem negada,
+# mesmo que ela também esteja em `tools`. Sem ferramenta aqui, o agente diz o que fazer e o dono faz à mão.
+close_tools = []
 # sources_skip = ["*.csv"]      # documentos que nunca sobem para a pasta Fontes (glob no nome do arquivo)
 
 # [oppdrive.brand]                # cores e fonte das tabelas do one-pager (hex sem #)

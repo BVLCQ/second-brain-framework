@@ -7,7 +7,10 @@ metades (`brainlib/onepager.py`): o **Resumo** (tabelas) é do cérebro — o ag
 nomeados `brain:*`, e divergência com o que alguém escreveu ali vira pergunta; o **Detalhamento** é de quem edita no
 Drive — o agente só deixa SUGESTÕES (Docs `writeMode=SUGGEST`). Dentro da pasta da OPP há ainda uma subpasta "Fontes"
 com cópia dos DOCUMENTOS (RAW `documents/`) que sustentam a oportunidade — reunião, Slack, nota e conector nunca sobem
-(só dia + participantes no Resumo): o CLI recusa registrar qualquer outra coisa. Nunca apaga, renomeia, move ou compartilha.
+(só dia + participantes no Resumo): o CLI recusa registrar qualquer outra coisa. Nunca move nem compartilha.
+Renomear e apagar só no **fecho**, com o ok do dono por oportunidade (`oppdrive close --approval`): entregue ganha
+"[Done] " na frente do nome da pasta e do one-pager; descartada vai para a lixeira do Drive (pasta inteira, recuperável).
+Nunca no noturno.
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ import json
 import mimetypes
 from pathlib import Path
 
-from . import ask, onepager, rawsort, util, watch
+from . import ask, gates, onepager, rawsort, schema, util, watch
 from .cli import _common, _fact_opts, _out
 from .core import Brain
 
@@ -230,6 +233,55 @@ def links_plan(b: Brain, oid: str, doc_json: str) -> dict:
             "writeControl": {"writeMode": "EDIT"}, "requests": onepager.link_requests(doc, lk)}
 
 
+def _close_items(b: Brain, o) -> list[dict]:
+    """O que o fecho mexe no Drive: entregue → renomeia pasta e one-pager com [Done]; descartada → pasta na lixeira (ou o
+    one-pager, se não há pasta). Cada item traz o corpo do `files.update` da API do Drive (v3)."""
+    action = schema.CLOSE_ACTIONS.get(o.status)
+    folder, doc = next(iter(_drive_docs(o, "pasta")), None), next(iter(_drive_docs(o, "one-pager")), None)
+    out = []
+    if action == "rename":
+        for d, name in ((folder, folder_title(o)), (doc, f"One-pager — {folder_title(o)}")):
+            if d is not None:
+                out.append({"kind": d.kind, "fileId": d.ref, "action": action, "approved": d.close_approved == action,
+                            "done": d.closed == action, "name": schema.DONE_PREFIX + name,
+                            "body": {"name": schema.DONE_PREFIX + name}})
+    elif action == "trash":
+        d = folder or doc
+        if d is not None:
+            out.append({"kind": d.kind, "fileId": d.ref, "action": action, "approved": d.close_approved == action,
+                        "done": d.closed == action, "body": {"trashed": True}})
+    return out
+
+
+def close_plan(b: Brain, oid: str) -> dict:
+    o = b.state.opportunities.get(oid)
+    if o is None:
+        raise util.BrainError(f"oportunidade {oid} não existe", code=3)
+    action = schema.CLOSE_ACTIONS.get(o.status)
+    if action is None:
+        raise util.BrainError(f"{oid} está {o.status}: o fecho no Drive serve só para entregue (renomeia com "
+                              f"{schema.DONE_PREFIX.strip()!r}) ou descartada (vai para a lixeira)", code=4)
+    items = _close_items(b, o)
+    return {"id": oid, "title": o.title, "status": o.status, "action": action,
+            "items": [i for i in items if not i["done"]], "done": [i for i in items if i["done"]],
+            "hint": ("renomeie pelo files.update do Drive (body.name): se o nome atual for outro, ponha o prefixo nele; "
+                     if action == "rename" else "mande para a lixeira pelo files.update do Drive (body.trashed = true): "
+                     "a pasta leva o one-pager e Fontes junto, recuperável por um mês; ")
+                    + "depois `oppdrive closed <OPP> --file <id> --action " + action + "`"}
+
+
+def close_pending(b: Brain) -> list[dict]:
+    """Entregues e descartadas com algo ainda a fechar no Drive (o recibo do /update lista; quem aprova é o dono)."""
+    rows = []
+    for o in b.state.opportunities.values():
+        if o.status in schema.CLOSE_ACTIONS:
+            items = [i for i in _close_items(b, o) if not i["done"]]
+            if items:
+                rows.append({"id": o.id, "title": o.title, "status": o.status, "action": items[0]["action"],
+                             "approved": all(i["approved"] for i in items), "files": [i["fileId"] for i in items]})
+    return sorted(rows, key=lambda r: r["id"])
+
+
 def cmd(args, b: Brain) -> None:
     c = args.odcmd
     if c == "status":
@@ -353,6 +405,71 @@ def cmd(args, b: Brain) -> None:
             src = watch.link_playbook(b, o.id, ref, "one-pager")
             extra = f"\n  ↳ fonte {src['key']} no watch.toml: o /update relê quando o doc mudar"
         _out(args, ev, f"✓ {o.id} · {kind} {ref}{extra}")
+    elif c == "close":
+        root(b)
+        if not args.id:
+            rows = close_pending(b)
+            if args.json:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+                return
+            for r in rows:
+                what = "renomear com [Done]" if r["action"] == "rename" else "mandar para a lixeira"
+                print(f"{r['id']} · {r['status']} · {what} · {len(r['files'])} item(ns)"
+                      + (" · aprovado, falta fazer no Drive" if r["approved"] else " · aguarda o ok do dono") + f" · {r['title']}")
+            if not rows:
+                print("nada a fechar no Drive")
+            return
+        plan = close_plan(b, args.id)
+        if not plan["items"]:
+            print(f"{args.id} · nada a fechar no Drive" + (" (já feito)" if plan["done"] else " (sem pasta nem one-pager)"))
+            return
+        if not (args.approval or "").strip():
+            if args.json:
+                print(json.dumps(plan, ensure_ascii=False, indent=2))
+            else:
+                print(f"Proposta ({args.id} · {plan['status']}):")
+                for i in plan["items"]:
+                    print(f"  {i['kind']} {i['fileId']} → " + (f"nome {i['name']!r}" if plan["action"] == "rename" else "lixeira"))
+            raise util.BrainError(f"fechar {args.id} no Drive ({plan['action']}): exige --approval com a resposta literal do dono, "
+                                  "por oportunidade", code=4)
+        approval, _ = gates.verify_approval(args.approval, what=f"oppdrive close {args.id}")
+        args.by, args.prov = "owner", args.prov or "declarado"
+        args.source = args.source or "chat"
+        todo = [_common({"type": "doc.close_approved", "id": args.id,
+                         "data": {"target": args.id, "ref": i["fileId"], "action": plan["action"], "approval": approval}},
+                        args) for i in plan["items"] if not i["approved"]]
+        evs = b.record(todo) if todo else []
+        plan = close_plan(b, args.id)
+        if args.out:
+            _write_plan(args.out, plan)
+        if args.json:
+            print(json.dumps(plan, ensure_ascii=False, indent=2))
+            return
+        print(f"✓ {args.id} · {plan['action']} aprovado (\"{approval}\") · {len(evs)} item(ns) — {plan['hint']}")
+        for i in plan["items"]:
+            print(f"  {i['kind']} {i['fileId']} · files.update body {json.dumps(i['body'], ensure_ascii=False)}")
+    elif c == "closed":
+        root(b)
+        plan = close_plan(b, args.id)
+        ref = watch.drive_doc_id(args.file)
+        item = next((i for i in plan["items"] if i["fileId"] == ref), None)
+        if item is None:
+            raise util.BrainError(f"{args.file!r} não é item a fechar da {args.id} (`oppdrive close {args.id}`) — nada gravado", code=4)
+        if args.action != plan["action"]:
+            raise util.BrainError(f"{args.id} está {plan['status']}: a ação é {plan['action']}, não {args.action}", code=4)
+        data = {"target": args.id, "ref": ref, "action": args.action}
+        if args.action == "rename":
+            data["name"] = args.name or item["name"]
+        args.source = args.source or f"drive:{ref}"
+        ev = b.record_one(_common({"type": "doc.closed", "id": args.id, "data": data}, args))
+        extra = ""
+        if args.action == "trash":
+            o = b.state.opportunities[args.id]
+            for d in _drive_docs(o, "one-pager"):
+                if watch.unlink_playbook(b, args.id, d.ref):
+                    extra = f"\n  ↳ one-pager {d.ref} saiu do watch.toml (foi para a lixeira junto)"
+        _out(args, ev, f"✓ {args.id} · {item['kind']} {ref} · " + (f"renomeado para {data['name']!r}" if args.action == "rename"
+                                                                   else "na lixeira") + extra)
     elif c == "suggested":
         root(b)
         e = entry(b, b.state.opportunities[args.id]) if args.id in b.state.opportunities else None
@@ -412,6 +529,21 @@ def add_parsers(sub) -> None:
     g.add_argument("--source-file", help="id/URL do documento-fonte enviado à pasta Fontes (use com --raw)")
     x.add_argument("--raw", help="com --source-file: o caminho RAW (ou nome) do documento enviado — só documento é aceito")
     x.add_argument("--parent", required=True, help="parentId devolvido pelo Drive (confere a raiz / a pasta da OPP / a pasta Fontes)")
+    _fact_opts(x)
+    x.set_defaults(prov="observado")
+    x = s.add_parser("close", help="fecho no Drive (GATE por OPP): entregue → [Done] no nome; descartada → lixeira. "
+                                   "Sem id lista o que falta; sem --approval só mostra o plano")
+    x.add_argument("id", nargs="?")
+    x.add_argument("--approval", help="resposta literal do dono (ex.: 'ok'), por oportunidade")
+    x.add_argument("--out", help="grava o plano (JSON) neste arquivo")
+    x.add_argument("--source", help="onde o dono aprovou (padrão: chat)")
+    x.add_argument("--prov", choices=["doc", "observado", "declarado", "sem-fonte"])
+    x.add_argument("--json", action="store_true")
+    x = s.add_parser("closed", help="registra o fecho feito no Drive (depois do files.update), item a item")
+    x.add_argument("id")
+    x.add_argument("--file", required=True, help="id/URL da pasta ou do one-pager mexido")
+    x.add_argument("--action", required=True, choices=["rename", "trash"])
+    x.add_argument("--name", help="com rename: o nome que ficou no Drive (começa com [Done])")
     _fact_opts(x)
     x.set_defaults(prov="observado")
     x = s.add_parser("suggested", help="registra uma sugestão deixada no one-pager (writeMode=SUGGEST)")

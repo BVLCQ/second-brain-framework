@@ -35,7 +35,7 @@ O one-pager tem duas metades (`brainlib/onepager.py`):
   e só por `replaceNamedRangeContent` nos intervalos `brain:*` que o CLI monta. Nunca escreva fora deles.
 - **Detalhamento** — você escreve na criação; depois é de quem edita: só `writeMode: SUGGEST`.
 - **Fontes** — subpasta `Fontes` dentro da pasta da OPP, com cópia dos **documentos** que sustentam a oportunidade (passo 6b).
-Nunca apague, renomeie, mova ou compartilhe o doc, nem crie atalho. Nada fora da raiz.
+Nunca mova nem compartilhe o doc, nem crie atalho; renomear e apagar, só no **Fecho** (abaixo). Nada fora da raiz.
 
 **Quem lê não tem acesso ao Brain nem ao conteúdo dele.** Valem para o Resumo, o Detalhamento e as sugestões:
 - **Todo ID aparece como `ID: Título`** (`OPP-0023: Criar atribuição automática de tickets vinculados`), nunca o ID solto.
@@ -109,6 +109,25 @@ Nunca apague, renomeie, mova ou compartilhe o doc, nem crie atalho. Nada fora da
    certa. Registre `./brain oppdrive suggested OPP-#### --doc <one-pager> --what "…"`. Não reescreva seções inteiras; não
    sugira de novo o que o dono já recusou (sugestão sumiu e o texto não entrou).
 8. Recibo: `pastas criadas: N · one-pagers escritos: N · resumos atualizados: N · fontes enviadas: N · perguntas: N · sugestões: N` com os links.
+   Acrescente `a fechar: N` (`./brain oppdrive close --json`: entregues e descartadas com pasta ainda aberta) — só lista; quem aprova é o dono.
+
+### Fecho — [Done] e lixeira (gate por oportunidade, nunca no noturno)
+
+Quando a OPP fica `entregue`, pasta e one-pager ganham `[Done] ` na frente do nome; quando fica `descartada`, a pasta
+inteira (one-pager e Fontes junto) vai para a lixeira do Drive — recuperável por um mês, nunca exclusão definitiva.
+
+1. `./brain oppdrive close` lista o que falta fechar; `./brain oppdrive close OPP-####` mostra o plano e para no gate (código 4).
+2. Mostre o plano ao dono. Só com a resposta literal dele **para aquela OPP** ("ok", "aprovo"):
+   `./brain oppdrive close OPP-#### --approval "ok" --source chat` — grava a aprovação item a item e devolve o corpo do
+   `files.update` da API do Drive (v3): `{"name": "[Done] …"}` ou `{"trashed": true}`. Um "ok" para várias OPPs listadas
+   conta para as listadas, cada uma no seu comando. Silêncio não é aprovação.
+3. Faça no Drive com a ferramenta listada em `[oppdrive].close_tools` (só a sessão interativa a recebe). Renomear: se o nome atual
+   não é o do plano (alguém renomeou), ponha o prefixo no nome atual. Sem ferramenta que renomeie ou mande para a lixeira,
+   não improvise: diga ao dono o que fazer à mão e registre só depois que ele confirmar.
+4. Registre cada item: `./brain oppdrive closed OPP-#### --file <id> --action rename --name "<nome final>"` ou
+   `--action trash`. O CLI recusa item sem aprovação, ação que não bate com o status e nome sem o prefixo. Na lixeira, o
+   one-pager sai do `watch.toml`. Renomeado continua vigiado, e o Resumo segue com o cérebro.
+5. Reaberta depois do ok (voltou de `entregue`/`descartada`): o `closed` recusa; peça o ok de novo quando ela fechar.
    Erro do MCP = pare naquela OPP, siga as outras e conte no recibo; 2 rodadas seguidas falhando → `ask add`.
 
 De onde vêm os arquivos relacionados:
