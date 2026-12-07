@@ -208,6 +208,8 @@ class DocLink:
     suggestions: list = field(default_factory=list)   # [{date, what}] — sugestões que o agente deixou no Docs (porta oppdrive)
     synced: dict = field(default_factory=dict)        # {campo: texto} — o Resumo que o cérebro escreveu por último (porta oppdrive)
     synced_on: date | None = None
+    close_approved: str = ""        # porta oppdrive, fecho: ação que o dono aprovou (rename | trash)
+    closed: str = ""                # ação feita no Drive (rename | trash)
 
 
 @dataclass
@@ -786,12 +788,21 @@ def _apply_portfolio(st: State, ev: dict, t: str, eid: str, data: dict, when: da
             for d in tgt.docs:
                 if d.ref == data["ref"]:
                     d.synced, d.synced_on = dict(data["fields"]), when
+        elif t in ("doc.close_approved", "doc.closed"):
+            for d in tgt.docs:
+                if d.ref == data["ref"]:
+                    if t == "doc.close_approved":
+                        d.close_approved = data["action"]
+                    else:
+                        d.closed = data["action"]
+                        d.title = data.get("name") or d.title
         elif t == "doc.linked":
             old = next((d for d in tgt.docs if d.ref == data["ref"]), None)
             tgt.docs = [d for d in tgt.docs if d.ref != data["ref"]]
             tgt.docs.append(DocLink(data["ref"], data["kind"], data.get("title", ""), when,
                                     bool(data.get("watch")), suggestions=old.suggestions if old else [],
-                                    synced=old.synced if old else {}, synced_on=old.synced_on if old else None))
+                                    synced=old.synced if old else {}, synced_on=old.synced_on if old else None,
+                                    close_approved=old.close_approved if old else "", closed=old.closed if old else ""))
         else:
             tgt.docs = [d for d in tgt.docs if d.ref != data["ref"]]
         tgt.last_activity = when

@@ -132,16 +132,24 @@ somente-leitura para o mundo.
      `writeMode = EDIT`). **Detalhamento** = proposta de solução, procedimentos, o
      que fazer e não fazer e por quê, escrito pelo agente na criação a partir de
      tudo que há no Brain; depois de criado é **de quem edita no Drive** — o agente
-     só deixa **sugestões** ali (`writeMode = SUGGEST`). Nunca apaga, renomeia,
-     move ou compartilha o doc. Arquivo relacionado entra na tabela, com o link —
-     o cérebro não copia, não move e não cria atalho.
+     só deixa **sugestões** ali (`writeMode = SUGGEST`). Nunca move nem
+     compartilha o doc, e só renomeia ou apaga no **fecho** (abaixo). Arquivo
+     relacionado entra na tabela, com o link — o cérebro não copia, não move e não
+     cria atalho.
+   - **Fecho (gate por oportunidade):** oportunidade `entregue` ganha `[Done] ` na
+     frente do nome da pasta e do one-pager; `descartada` vai com a pasta inteira
+     para a lixeira do Drive (recuperável). Só com o "ok" do dono para aquela OPP
+     (`brain oppdrive close OPP-#### --approval "ok"`; sem `--approval` só mostra o
+     plano); o agente faz no Drive e registra item a item (`oppdrive closed`). Nunca
+     no noturno, nunca pelo agente headless; o `/update` só lista o que falta fechar.
    - **Resumo editado por alguém e divergente do Brain:** o cérebro não
      sobrescreve — `oppdrive sync --snapshot` grava uma `ASK-####` (o Brain vale /
      o doc vale) e o dono responde na TUI; o agente aplica a resposta.
    - O one-pager é vigiado (`drive-doc`): o `/update` relê quando muda; o que
      o dono escreveu lá é `[doc]`.
-   - Cada pasta, doc, Resumo escrito e sugestão vira evento (`oppdrive record`,
-     `oppdrive synced`, `oppdrive suggested`); o CLI recusa pasta fora da raiz e segundo one-pager.
+   - Cada pasta, doc, Resumo escrito, sugestão e fecho vira evento (`oppdrive record`,
+     `oppdrive synced`, `oppdrive suggested`, `oppdrive close`/`closed`); o CLI recusa pasta fora da raiz,
+     segundo one-pager e fecho sem o ok do dono.
 7. **Sugestões e bugs (GitHub issues)** — `brain feedback`. Toda sugestão ou bug do
    próprio cérebro vira uma issue no repo público do framework (`[feedback].repo`), com o
    tipo no título (`[Sugestão]` · `[Bug]` · `[Proposta]`, nunca com o id local `FB-####`, que é da instância e geraria duplicidade) e label própria; `FB-####` no ledger guarda número e
@@ -172,7 +180,7 @@ somente-leitura para o mundo.
 
 O noturno roda com `BRAIN_NIGHTLY=1`: o ledger **recusa** qualquer evento do
 dono, aprovação, envio, publicação, issue de feedback ou `focus.apply` no Google. Não há dono
-presente. O noturno também não aplica `brain update` (só a checagem). A porta 6 é a exceção: já aprovada, cria, mantém o Resumo e sugere.
+presente. O noturno também não aplica `brain update` (só a checagem). A porta 6 é a exceção: já aprovada, cria, mantém o Resumo e sugere (o fecho, não: exige o dono).
 
 ## O livro-razão (a verdade das entidades)
 

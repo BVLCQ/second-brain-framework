@@ -1309,6 +1309,8 @@ Mapa de processos (`PROC-####`) e oportunidades/iniciativas (`OPP-####`) por ár
 | `restyle OPP-#### --doc-json read_doc.json --out plano.json` | padrão de tabela da marca (`[oppdrive.brand]`: cabeçalho/rótulo na cor da marca com texto branco, corpo preto 10 pt, bordas cinza) nas tabelas de um doc já escrito; só estilo |
 | `synced OPP-#### --plan plano.json` | registra o Resumo escrito (`doc.synced`), depois do `update_doc` |
 | `suggested OPP-#### --doc <id> --what "…"` | registra uma sugestão no Detalhamento (`writeMode=SUGGEST`) |
+| `close [OPP-####] [--approval "ok"] [--json] [--out plano.json]` | **fecho (gate por OPP):** sem id, lista entregues e descartadas com algo a fechar; com id e sem `--approval`, mostra o plano e para (código 4); com o ok literal do dono, grava a aprovação por item e devolve o corpo do `files.update` do Drive: `entregue` → `{"name": "[Done] …"}` na pasta e no one-pager; `descartada` → `{"trashed": true}` na pasta (lixeira, recuperável). Recusado no noturno e pelo agente headless |
+| `closed OPP-#### --file <id> --action rename\|trash [--name N]` | registra o fecho feito no Drive, item a item; recusa sem aprovação, com ação que não bate com o status ou nome sem `[Done] `. Na lixeira, o one-pager sai do `watch.toml` |
 
 ---
 

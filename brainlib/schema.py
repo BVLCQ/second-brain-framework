@@ -112,6 +112,10 @@ TYPES: dict[str, dict] = {
     "doc.unlinked": {"entity": "doclink", "req": ["target", "ref"]},
     "doc.suggested": {"entity": "doclink", "req": ["target", "ref", "what"]},   # porta oppdrive: sugestão no Detalhamento
     "doc.synced": {"entity": "doclink", "req": ["target", "ref", "fields"]},     # porta oppdrive: o Resumo que o cérebro escreveu
+    # porta oppdrive, fecho: o dono aprova por item renomear com [Done] (entregue) ou mandar para a lixeira (descartada);
+    # o agente registra depois de fazer no Drive
+    "doc.close_approved": {"entity": "doclink", "req": ["target", "ref", "action"]},
+    "doc.closed": {"entity": "doclink", "req": ["target", "ref", "action"]},
 }
 
 
@@ -121,7 +125,7 @@ LIST_FIELDS = ("blocked_by", "unblocks", "people", "people_add", "decided_by", "
                "blocks", "created", "removed", "not_dup", "not_dup_add")
 # aprovações e gates: a fala é do dono — só by=owner grava (o noturno recusa owner; ver core.NIGHT_FORBIDDEN)
 OWNER_ONLY = {"proposal.accepted", "proposal.rejected", "message.approved", "focus.approved",
-              "plan.changed", "opportunity.promoted", "feedback.approved"}
+              "plan.changed", "opportunity.promoted", "feedback.approved", "doc.close_approved"}
 # atos que nunca são do agente. `feedback.pushed` nasce do dono desde o gate de aprovação (`feedback.push`);
 # `system` segue válido como HISTÓRICO — instâncias com eventos anteriores à regra não podem ficar inválidas
 # no `brain validate`/`doctor` (o ledger é append-only, nada é reescrito).
@@ -148,6 +152,27 @@ def normalize_event(ev: dict) -> dict:
                 data[f] = ids.normalize(data[f])
     return ev
 
+
+
+# porta oppdrive, fecho (renomear com [Done] / lixeira): a ação segue o status da OPP
+CLOSE_ACTIONS = {"entregue": "rename", "descartada": "trash"}
+DONE_PREFIX = "[Done] "
+
+
+def _validate_doc_close(state, t: str, tgt: str, data: dict) -> None:
+    _need(tgt in state.opportunities, f"{t}: só oportunidade (OPP-…) fecha no Drive")
+    o = state.opportunities[tgt]
+    act = data["action"]
+    _need(act in CLOSE_ACTIONS.values(), f"{t}: action é rename ou trash (recebi {act!r})")
+    _need(CLOSE_ACTIONS.get(o.status) == act,
+          f"{t}: {tgt} está {o.status} — rename só para entregue, trash só para descartada")
+    d = next((d for d in o.docs if d.ref == data["ref"]), None)
+    _need(d is not None and d.kind in ("pasta", "one-pager"), f"{t}: {data['ref']!r} não é pasta nem one-pager de {tgt}")
+    _need(not d.closed, f"{t}: {data['ref']!r} já foi fechado ({d.closed})")
+    if t == "doc.closed":
+        _need(d.close_approved == act, f"doc.closed: o dono não aprovou {act} para {data['ref']!r} (`oppdrive close --approval`)")
+        if act == "rename":
+            _need(str(data.get("name") or "").startswith(DONE_PREFIX), f"doc.closed: name precisa começar com {DONE_PREFIX!r}")
 
 def _need(cond: bool, msg: str) -> None:
     if not cond:
@@ -567,3 +592,5 @@ def _validate_portfolio(t: str, ev: dict, data: dict, state, plan) -> None:
         if t == "doc.synced":
             _need(isinstance(data["fields"], dict) and all(isinstance(v, str) for v in data["fields"].values()),
                   "doc.synced: fields é {campo: texto}")
+        if t in ("doc.close_approved", "doc.closed"):
+            _validate_doc_close(state, t, tgt, data)

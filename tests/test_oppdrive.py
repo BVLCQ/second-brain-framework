@@ -260,5 +260,103 @@ class OppDriveTests(unittest.TestCase):
         self.assertEqual(runner.door_allow({**cfg, "oppdrive": {**cfg["oppdrive"], "root": ""}}), [])
 
 
+
+class OppDriveCloseTests(unittest.TestCase):
+    """Fecho no Drive (gate por OPP): entregue → [Done] no nome; descartada → lixeira. Nunca no noturno nem pelo agente."""
+    _run, _ok, _setup = OppDriveTests._run, OppDriveTests._ok, OppDriveTests._setup
+
+    def _with_docs(self, td):
+        self._setup(td)
+        self._ok(td, "oppdrive", "record", "OPP-0001", "--folder", PASTA, "--parent", RAIZ)
+        self._ok(td, "oppdrive", "record", "OPP-0001", "--onepager", DOC, "--parent", PASTA)
+
+    def _run_env(self, td, env_extra, *a):
+        env = {**os.environ, "BRAIN_HOME": td, **env_extra}
+        return subprocess.run([sys.executable, str(ROOT / "brain"), *a], capture_output=True, text=True, env=env)
+
+    def test_close_refuses_open_opportunity(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._with_docs(td)
+            r = self._run(td, "oppdrive", "close", "OPP-0001")
+            self.assertEqual(r.returncode, 4)
+            self.assertIn("entregue", r.stderr)
+            self.assertIn("nada a fechar", self._ok(td, "oppdrive", "close"))
+
+    def test_close_rename_flow_for_delivered(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._with_docs(td)
+            self._ok(td, "opportunity", "status", "OPP-0001", "entregue", "--by", "owner")
+            listed = json.loads(self._ok(td, "oppdrive", "close", "--json"))
+            self.assertEqual([(r["id"], r["action"], r["approved"]) for r in listed], [("OPP-0001", "rename", False)])
+            # sem --approval: mostra o plano e para no gate, nada gravado
+            r = self._run(td, "oppdrive", "close", "OPP-0001")
+            self.assertEqual(r.returncode, 4)
+            self.assertIn("[Done] OPP-0001: Roteamento de tickets", r.stdout)
+            self.assertIn("[Done] One-pager — OPP-0001: Roteamento de tickets", r.stdout)
+            # o agente não registra antes do ok do dono
+            self.assertEqual(self._run(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "rename").returncode, 4)
+            # aprovação que não é o ok literal: recusada
+            self.assertEqual(self._run(td, "oppdrive", "close", "OPP-0001", "--approval", "talvez").returncode, 4)
+            out = self._ok(td, "oppdrive", "close", "OPP-0001", "--approval", "ok")
+            self.assertIn("2 item(ns)", out)
+            self.assertIn('"name": "[Done] OPP-0001: Roteamento de tickets"', out)
+            o = _brain_of(td).state.opportunities["OPP-0001"]
+            self.assertEqual({d.kind: d.close_approved for d in o.docs}, {"pasta": "rename", "one-pager": "rename"})
+            # ação errada, arquivo de fora e nome sem o prefixo: recusados
+            self.assertEqual(self._run(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "trash").returncode, 4)
+            self.assertEqual(self._run(td, "oppdrive", "closed", "OPP-0001", "--file", OUTRA, "--action", "rename").returncode, 4)
+            self.assertEqual(self._run(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "rename",
+                                       "--name", "OPP-0001 pronto").returncode, 4)
+            self._ok(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "rename")
+            self._ok(td, "oppdrive", "closed", "OPP-0001", "--file", f"https://docs.google.com/document/d/{DOC}/edit",
+                     "--action", "rename", "--name", "[Done] One-pager — OPP-0001: Roteamento")
+            o = _brain_of(td).state.opportunities["OPP-0001"]
+            self.assertEqual({d.kind: (d.closed, d.title) for d in o.docs if d.kind in ("pasta", "one-pager")},
+                             {"pasta": ("rename", "[Done] OPP-0001: Roteamento de tickets"),
+                              "one-pager": ("rename", "[Done] One-pager — OPP-0001: Roteamento")})
+            self.assertIn("nada a fechar no Drive (já feito)", self._ok(td, "oppdrive", "close", "OPP-0001"))
+            self.assertEqual(self._run(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "rename").returncode, 4)
+            # renomeado continua vigiado e com o Resumo sob o cérebro
+            keys = [w["key"] for w in json.loads(self._ok(td, "watch", "list", "--json"))]
+            self.assertIn("one-pager-opp-0001", keys)
+
+    def test_close_trash_flow_for_discarded(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._with_docs(td)
+            self._ok(td, "opportunity", "status", "OPP-0001", "descartada", "--reason", "duplicada", "--by", "owner")
+            plan = json.loads(self._run(td, "oppdrive", "close", "OPP-0001", "--json").stdout)
+            self.assertEqual([(i["kind"], i["body"]) for i in plan["items"]], [("pasta", {"trashed": True})])
+            self._ok(td, "oppdrive", "close", "OPP-0001", "--approval", "aprovo")
+            out = self._ok(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "trash")
+            self.assertIn("na lixeira", out)
+            self.assertIn("saiu do watch.toml", out)
+            keys = [w["key"] for w in json.loads(self._ok(td, "watch", "list", "--json"))]
+            self.assertNotIn("one-pager-opp-0001", keys)
+            self.assertIn("nada a fechar", self._ok(td, "oppdrive", "close"))
+
+    def test_close_needs_owner_present(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._with_docs(td)
+            self._ok(td, "opportunity", "status", "OPP-0001", "entregue", "--by", "owner")
+            for env in ({"BRAIN_NIGHTLY": "1"}, {"BRAIN_AGENT": "1"}):
+                r = self._run_env(td, env, "oppdrive", "close", "OPP-0001", "--approval", "ok")
+                self.assertEqual(r.returncode, 4, env)
+            self.assertFalse(any(d.close_approved for d in _brain_of(td).state.opportunities["OPP-0001"].docs))
+            # aprovado de dia, o noturno também não executa o fecho
+            self._ok(td, "oppdrive", "close", "OPP-0001", "--approval", "ok")
+            r = self._run_env(td, {"BRAIN_NIGHTLY": "1"}, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "rename")
+            self.assertEqual(r.returncode, 4)
+            self.assertIn("noturno", r.stderr)
+
+    def test_reopened_opportunity_blocks_close(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._with_docs(td)
+            self._ok(td, "opportunity", "status", "OPP-0001", "entregue", "--by", "owner")
+            self._ok(td, "oppdrive", "close", "OPP-0001", "--approval", "ok")
+            self._ok(td, "opportunity", "status", "OPP-0001", "validando", "--by", "owner")
+            r = self._run(td, "oppdrive", "closed", "OPP-0001", "--file", PASTA, "--action", "rename")
+            self.assertEqual(r.returncode, 4)
+
+
 if __name__ == "__main__":
     unittest.main()

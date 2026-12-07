@@ -1,3 +1,14 @@
+## 2.67.0 — Oportunidade fechada some do meio: [Done] no nome ou lixeira, com o seu ok
+
+> Resumo: Quando uma oportunidade é entregue, a pasta e o one-pager dela no Drive podem ganhar "[Done]" na frente do nome. Quando é descartada, a pasta pode ir para a lixeira. Nada disso acontece sozinho: o agente mostra o plano e só faz depois do seu "ok" para aquela oportunidade.
+
+- **O fecho na porta 6.** A porta das pastas de oportunidade não renomeava nem apagava nada, e as entregues e descartadas ficavam misturadas às abertas na pasta Oportunidades. Agora `brain oppdrive close` lista as que têm algo a fechar e, com uma oportunidade, mostra o plano. Entregue: "[Done] " na frente do nome da pasta e do one-pager. Descartada: a pasta inteira (one-pager e Fontes junto) para a lixeira do Drive, de onde dá para recuperar por um mês. Nada é excluído de vez.
+- **Gate por oportunidade.** Sem `--approval`, o comando só mostra o plano e para. Com a resposta literal do dono ("ok", "aprovo"), grava a aprovação item a item e devolve o corpo do `files.update` da API do Drive. O agente faz a mudança no Drive e registra cada item com `brain oppdrive closed`. O CLI recusa registrar item sem aprovação, ação que não bate com o status (renomear só entregue, lixeira só descartada), nome sem o prefixo e oportunidade reaberta depois do ok.
+- **Nunca no noturno.** Aprovar e registrar o fecho são proibidos no noturno e para o agente headless (ações ⚡). O `/update` só conta no recibo quantas faltam fechar.
+- **Depois do fecho.** O one-pager renomeado continua vigiado, e o Resumo segue igual ao Brain. O que foi para a lixeira sai do `watch.toml`, para o `/update` não acusar doc sumido.
+- **Constituição e skills.** O `AGENTS.md` (porta 6), o `/opportunity`, o `/update` e o guia de comandos descrevem o fecho. O `brain.toml.example` diz qual ferramenta do Drive o fecho usa.
+- **Testes.** O fecho de entregue renomeia pasta e one-pager só depois do ok. O de descartada manda a pasta para a lixeira e tira o one-pager do watch. Uma OPP aberta não fecha. O noturno e o agente headless não aprovam nem registram, e uma OPP reaberta depois do ok bloqueia o registro.
+
 ## 2.66.2 — O noturno volta a gravar o que lê e para de dizer "ok" quando não leu nada
 
 > Resumo: O agente do noturno e das ações ⚡ lia as fontes e não conseguia gravar, porque o sandbox barrava o próprio `./brain` no livro-razão. Agora o `./brain` roda fora do sandbox, e o noturno avisa quando a rodada termina sem registrar a leitura de nenhuma fonte.

@@ -53,4 +53,5 @@ Exceção única: a porta 6 (`[oppdrive].enabled`) — no fim do `/dump`, criar 
 **Resumo** (tabelas) em dia com o Brain (`EDIT` só nos intervalos `brain:*`, pelo plano do `oppdrive sync`) e deixar
 **sugestões** no Detalhamento e copiar os **documentos**-fonte para a subpasta `Fontes` (seção **Drive** de
 `commands/opportunity/SKILL.md`). Vale no noturno. Nunca `EDIT` fora do
-Resumo, nunca apagar, mover, renomear.
+Resumo, nunca apagar, mover, renomear: o fecho (`[Done]` e lixeira) exige o ok do dono por OPP e não roda aqui —
+o recibo só diz `a fechar: N` (`./brain oppdrive close --json`).
