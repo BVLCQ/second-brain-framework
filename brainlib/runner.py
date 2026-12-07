@@ -279,6 +279,32 @@ def agent_command(cfg: dict, *, allow_bypass: bool = False, vault=None) -> list[
 
 AUTH_RE = re.compile(r"authenticat|not logged in|log ?in required|please log ?in|sign ?in|unauthori[sz]ed|\b401\b|api[ _-]?key|credential", re.I)
 PROBE_PROMPT = "Responda apenas: ok"
+def claude_config_dir(cfg: dict) -> str:
+    """`[runner].claude_config_dir` expandido ("" = a conta padrão do claude na máquina)."""
+    d = str((cfg.get("runner") or {}).get("claude_config_dir") or "").strip()
+    return str(Path(d).expanduser()) if d else ""
+
+
+def agent_env(cfg: dict, base: dict | None = None) -> dict:
+    """Ambiente de todo agente que o cérebro dispara (noturno, sonda, ações ⚡ e painel). Com
+    `[runner].claude_config_dir`, o claude usa a pasta de configuração (e o login) dessa conta, separada da conta
+    padrão da máquina: os conectores do claude.ai vêm da conta, e quem usa outra conta no dia a dia não precisa
+    trocar de login para o cérebro ler o Drive, o Slack ou o Jira."""
+    env = dict(os.environ if base is None else base)
+    d = claude_config_dir(cfg)
+    if d:
+        env["CLAUDE_CONFIG_DIR"] = d
+    return env
+
+
+def login_hint(name: str, cfg: dict) -> str:
+    """Como fazer o login do agente — na pasta da conta dedicada, quando há uma."""
+    d = claude_config_dir(cfg) if name == "claude" else ""
+    if d:
+        return f"rode `CLAUDE_CONFIG_DIR={shlex.quote(d)} claude auth login` num terminal (conta dedicada do cérebro)"
+    return LOGIN_HINT.get(name, "verifique o login do comando em [runner].command")
+
+
 LOGIN_HINT = {"claude": "abra `claude` num terminal e rode /login",
               "cursor": "cursor-agent login",
               "codex": "codex login",
@@ -313,7 +339,8 @@ def probe(name: str, cfg: dict, cwd: Path | None = None, timeout: int = 60, run=
                           + ("" if name == "command" else f" ({name})")}
 
     try:
-        p = run(argv, cwd=cwd, env={**os.environ, "BRAIN_NIGHTLY": "1", "BRAIN_AGENT": "1"}, capture_output=True, text=True,
+        p = run(argv, cwd=cwd, env=agent_env(cfg, {**os.environ, "BRAIN_NIGHTLY": "1", "BRAIN_AGENT": "1"}),
+                capture_output=True, text=True,
                 stdin=subprocess.DEVNULL, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         return {"name": name, "ok": False, "auth": False, "reason": f"sem resposta em {timeout}s"}
@@ -468,7 +495,7 @@ def run_agent(brain, ran: dict | None = None, run=None) -> str:
     cands = agent_candidates(brain.inst.cfg, vault=brain.inst.vault)
     if not cands:
         return "nenhum agente headless encontrado — inbox espera o primeiro chat do dia"
-    env = {**os.environ, "BRAIN_NIGHTLY": "1", "BRAIN_AGENT": "1"}
+    env = agent_env(brain.inst.cfg, {**os.environ, "BRAIN_NIGHTLY": "1", "BRAIN_AGENT": "1"})
     timeout = brain.inst.cfg["runner"]["timeout_min"] * 60
     failed: list[str] = []
     attempted = 0

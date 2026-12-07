@@ -1,3 +1,11 @@
+## 2.68.0 — Conta dedicada do claude para o cérebro
+
+> Resumo: O cérebro pode usar uma conta do claude só dele. Com `[runner].claude_config_dir`, o noturno, a sonda do `doctor`, as ações ⚡ do TUI e o painel rodam o claude com a pasta de configuração e o login dessa conta. O terminal segue na conta de sempre. Quem tem os conectores do Drive e do Slack numa conta e usa outra no dia a dia não precisa mais trocar de login.
+
+- **Por quê.** Os conectores do claude.ai vêm da conta logada, e o login do `claude` é um só por máquina. Quem alternava entre duas contas via o noturno e as rodadas da porta 6 falharem por falta de conector sempre que o login estava na outra conta.
+- **Como.** `claude_config_dir = "~/.claude-cerebro"` em `[runner]` e um login único nessa pasta: `CLAUDE_CONFIG_DIR=~/.claude-cerebro claude auth login`. Vazio (padrão) mantém o comportamento de hoje.
+- **Login certo na dica.** Quando a sonda falha por login, o `doctor` e o `setup` mostram o comando com a pasta dedicada; quando responde, o `doctor` diz qual pasta está em uso.
+
 ## 2.67.1 — Porta 6: sem pergunta falsa no Resumo, one-pager sempre vigiado e nome que acompanha o título
 
 > Resumo: Quatro correções na porta das pastas de oportunidade. O Resumo lido do Google Docs não abre mais pergunta de divergência por causa da linha separadora da tabela. O one-pager criado pelo noturno passa a ser vigiado. O campo "Relacionado" mostra o ID do entregável uma vez só. E quando o título de uma oportunidade muda, o cérebro avisa que a pasta e o one-pager precisam de nome novo.

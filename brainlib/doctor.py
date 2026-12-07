@@ -365,8 +365,10 @@ def checks(brain, online: bool = False, probe_agent: bool = False, docker_probe=
         if c:
             pr = runner.probe(c[0][0], cfg, cwd=inst.root)
             name, reason, auth = pr["name"], pr["reason"], pr["auth"]
-            hint = runner.LOGIN_HINT.get(name, "verifique o login do comando em [runner].command")
-            out.append(_c("ok", "runner", f"{name} respondeu à sonda") if pr["ok"]
+            hint = runner.login_hint(name, cfg)
+            acct = runner.claude_config_dir(cfg) if name == "claude" else ""
+            out.append(_c("ok", "runner", f"{name} respondeu à sonda" + (f" (conta dedicada: {acct})" if acct else ""))
+                       if pr["ok"]
                        else _c("error", "runner", f"{name}: {reason}" + (f" — {hint}" if auth else "")))
     for c in st.connectors.values():
         if c.consecutive_failures >= 2:

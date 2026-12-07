@@ -121,6 +121,11 @@ timeout_min = 45
 fallback = true   # se o agente escolhido morrer antes de produzir algo (ex.: sem login), o noturno tenta o próximo da ordem automática
 schedule = "09:00"              # horário da sincronização diária (HH:MM, ou "off" / "nao-agendar")
 model = "claude-haiku-5-5"      # modelo do claude no noturno; vazio = padrão do claude
+# Conta do claude só do cérebro (opcional). Vazio = a conta em que o `claude` da máquina está logado. Preenchido,
+# todo agente que o cérebro dispara (noturno, sonda, ações ⚡, painel) usa esta pasta de configuração e o login dela,
+# separado da conta do dia a dia: ex. a conta da empresa, com os conectores do Drive e do Slack, enquanto o terminal
+# segue na conta pessoal. Login uma vez: `CLAUDE_CONFIG_DIR=~/.claude-cerebro claude auth login`.
+claude_config_dir = ""
 # Ferramentas nativas do chat (`.claude/settings.json`): Bash só em `./brain`, `git status`/`diff`/`log`,
 # `ls` e `rg`, mais leitura (Read, Glob, Grep). Sem Bash irrestrito, sem WebFetch e sem Edit/Write
 # pré-aprovados — editar pede licença. O sandbox nega config/.env, ~/.ssh e ~/.aws. O noturno não herda esse allow.
