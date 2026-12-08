@@ -438,6 +438,41 @@ class OppDriveTests(unittest.TestCase):
             self.assertEqual(self._status(td)["upgrade"], [])
             self.assertIn("✓", self._ok(td, "validate"))
 
+    def test_upgrade_links_the_opportunity_its_evolution_cites(self):
+        """A nota do dono cita outra OPP com one-pager: a Evolução mostra `ID: Título`, o `upgrade` põe o link e o `sync`
+        seguinte fica `ok` (antes acusava `links` com zero pedidos)."""
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._linked(td)
+            detail, plan = self._write(td, "d.md", "### Proposta\n- fila única\n"), Path(td) / "plan.json"
+            self._ok(td, "oppdrive", "build", "OPP-0001", "--detail", str(detail), "--end", "2", "--out", str(plan))
+            p = json.loads(plan.read_text())
+            p["fields"].pop("evolucao")
+            plan.write_text(json.dumps(p), "utf-8")
+            self._ok(td, "oppdrive", "synced", "OPP-0001", "--plan", str(plan))
+            self._ok(td, "opportunity", "add", "Fila única", "--area", "operacoes", "--by", "owner")
+            self._ok(td, "oppdrive", "record", "OPP-0002", "--folder", OUTRA, "--parent", RAIZ)
+            self._ok(td, "oppdrive", "record", "OPP-0002", "--onepager", "1DocDoisDocDois", "--parent", OUTRA)
+            self._ok(td, "opportunity", "update", "OPP-0001", "--note", "Dono (08/12): junta com OPP-0002", "--by", "owner")
+            ev = onepager.fields(_brain_of(td), "OPP-0001")[1]["evolucao"]
+            self.assertIn("junta com OPP-0002: Fila única", ev)                       # ID: Título, como no resto do Resumo
+            cell = lambda at, text: {"startIndex": at, "endIndex": at + len(text) + 1, "content": [{"paragraph": {   # noqa: E731
+                "elements": [{"startIndex": at + 1, "endIndex": at + len(text) + 1, "textRun": {"content": text + "\n"}}]}}]}
+            row = lambda at, a, b: {"startIndex": at, "endIndex": at + len(a) + len(b) + 5,                         # noqa: E731
+                                    "tableCells": [cell(at + 1, a), cell(at + 2 + len(a) + 1, b)]}
+            r0 = row(60, "Problema", "triagem manual")
+            r1 = row(r0["endIndex"], "Sugestão", "fila")
+            doc = {"documentId": DOC, "body": {"content": [
+                {"startIndex": 40, "endIndex": 55, "table": {"rows": 2, "columns": 3, "tableRows": []}},
+                {"startIndex": 59, "endIndex": r1["endIndex"] + 1, "table": {"rows": 2, "columns": 2, "tableRows": [r0, r1]}}]}}
+            dj, up = Path(td) / "doc.json", Path(td) / "up.json"
+            dj.write_text(json.dumps(doc), "utf-8")
+            self._ok(td, "oppdrive", "upgrade", "OPP-0001", "--doc-json", str(dj), "--out", str(up))
+            reqs = json.loads(up.read_text())["requests"]
+            self.assertTrue(any("docs.google.com/document/d/1DocDoisDocDois" in json.dumps(r) for r in reqs))
+            self._ok(td, "oppdrive", "synced", "OPP-0001", "--plan", str(up))
+            self.assertEqual(json.loads(self._ok(td, "oppdrive", "sync", "OPP-0001", "--json"))["state"], "ok")
+
     def test_rename_follows_opportunity_title(self):
         with tempfile.TemporaryDirectory() as td:
             self._setup(td)

@@ -177,7 +177,7 @@ def evolution(b, o) -> str:
         elif k == "status":
             if e["to"] == "em-andamento" and any(p["date"] == e["date"] for p in promoted):
                 continue                                      # a promoção já diz isso
-            why = f" — {_short(e['reason'])}" if e.get("reason") else ""
+            why = f" — {_short(expand(b, e['reason']))}" if e.get("reason") else ""
             lines.append(f"{when} · {_status_label(e['from']).capitalize()} → {_status_label(e['to'])}{why}")
         elif k == "promovida":
             if e.get("deliverable"):
@@ -190,7 +190,7 @@ def evolution(b, o) -> str:
             lines.append(f"{when} · Agrupada na análise: virou {where}")
         elif k == "nota":
             text = re.sub(r"^\s*dono\s*(\([^)]*\))?\s*:\s*", "", e["text"], flags=re.I)   # "Dono (07/12): …" já tem data
-            lines.append(f"{when} · Nota do dono: {_short(text, 220)}")
+            lines.append(f"{when} · Nota do dono: {_short(expand(b, text), 220)}")
     if o.project or o.deliverable:
         last = promoted[-1] if promoted else None
         where = (f"projeto {_plan_label(b, o.project)}" if o.project else "PLANNING") \

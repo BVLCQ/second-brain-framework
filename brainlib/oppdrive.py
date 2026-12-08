@@ -231,7 +231,10 @@ def upgrade(b: Brain, oid: str, doc_json: str) -> dict:
         raise util.BrainError(f"{oid}: {e} — nada a aplicar", code=4)
     # registra só o que estes pedidos escrevem; o resto do Resumo segue com o que já estava (o `sync` cuida dele)
     return {"id": oid, "documentId": d.ref, "mode": "upgrade", "missing": missing, "writes": done,
-            "fields": {**d.synced, **{k: f[k] for k in done}}, "writeControl": {"writeMode": "EDIT"}, "requests": reqs}
+            # + os links: o que estes pedidos linkam (OPP citada na linha nova) já sai escrito — sem isso o `sync` seguinte
+            # acusava `links` com zero pedidos
+            "fields": _with_links({**{k: v for k, v in d.synced.items() if k != LINKS_KEY}, **{k: f[k] for k in done}}, lk),
+            "writeControl": {"writeMode": "EDIT"}, "requests": reqs}
 
 
 def sync(b: Brain, oid: str, snapshot: str | None, force: bool = False, source: str = "") -> dict:
