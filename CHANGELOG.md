@@ -1,10 +1,18 @@
-## 2.69.1 — O Cursor no painel passa da pergunta de confiança do diretório
+## 2.69.2 — O Cursor no painel passa da pergunta de confiança do diretório
 
 > Resumo: Escolher o Cursor como agente no painel ou no TUI não para mais na pergunta "você confia neste diretório?". O cérebro responde essa pergunta sozinho, porque a pasta já é a do cérebro. Continua sem liberar todo comando.
 
 - **Por quê.** O Cursor headless exige `--trust` (ou `--force`) para aceitar a pasta. O painel e o TUI tiram o `--force` de propósito — essa flag manda rodar tudo — e não passavam o `--trust`. A rodada morria na pergunta e a janela da colheita fechava em seguida, sem o agente ter feito nada.
 - **O que muda.** O preset do Cursor leva `--trust`. Essa flag não é bypass: só confirma a pasta que o cérebro já escolheu. `--force` continua de fora no painel, no TUI e no noturno. O noturno segue sem subir o Cursor.
 - **Testes.** O argv do painel, do TUI e do noturno traz `--trust` e não traz `--force`.
+
+## 2.69.1 — Evolução da solução: IDs com título e link sem pendência falsa
+
+> Resumo: Na linha "Evolução da solução", uma oportunidade citada numa nota do dono ou num motivo de status aparece como `ID: Título`, como no resto do Resumo, e ganha o link do one-pager dela. Depois do `oppdrive upgrade`, o `sync` não acusa mais "links" sem ter nada a escrever.
+
+- **IDs por extenso.** Notas e motivos entram com `ID: Título`. Antes, um `OPP-####` solto não casava com o rótulo do link e ficava sem link.
+- **Links registrados no upgrade.** O plano do `upgrade` passa a registrar os links que escreveu. Antes, o `sync` seguinte via `links` diferente e pedia uma rodada de `oppdrive links` que não tinha nada a linkar.
+- **Teste.** Nota que cita outra OPP com one-pager: a Evolução mostra `ID: Título`, o `upgrade` põe o link e o `sync` fica `ok`. Sem a correção, o teste falha com `desatualizado`.
 
 ## 2.69.0 — One-pager com a evolução da solução
 
