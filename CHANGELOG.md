@@ -1,3 +1,11 @@
+## 2.69.1 — Evolução da solução: IDs com título e link sem pendência falsa
+
+> Resumo: Na linha "Evolução da solução", uma oportunidade citada numa nota do dono ou num motivo de status aparece como `ID: Título`, como no resto do Resumo, e ganha o link do one-pager dela. Depois do `oppdrive upgrade`, o `sync` não acusa mais "links" sem ter nada a escrever.
+
+- **IDs por extenso.** Notas e motivos entram com `ID: Título`. Antes, um `OPP-####` solto não casava com o rótulo do link e ficava sem link.
+- **Links registrados no upgrade.** O plano do `upgrade` passa a registrar os links que escreveu. Antes, o `sync` seguinte via `links` diferente e pedia uma rodada de `oppdrive links` que não tinha nada a linkar.
+- **Teste.** Nota que cita outra OPP com one-pager: a Evolução mostra `ID: Título`, o `upgrade` põe o link e o `sync` fica `ok`. Sem a correção, o teste falha com `desatualizado`.
+
 ## 2.69.0 — One-pager com a evolução da solução
 
 > Resumo: O one-pager de cada oportunidade ganhou uma linha "Evolução da solução" no Resumo. Ela conta como a oportunidade foi mapeada e como a análise a mudou: título reformulado, mudanças de status com o motivo, o projeto ou entregável que passou a resolvê-la e as notas do dono. Quando a oportunidade virou parte de um projeto depois que o one-pager foi escrito, a primeira linha avisa que o Detalhamento é a ideia de antes. O título do doc também passa a acompanhar o Brain.
