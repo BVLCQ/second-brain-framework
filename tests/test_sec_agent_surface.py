@@ -136,6 +136,11 @@ class BypassFlagTests(unittest.TestCase):
         self.assertNotIn("--yolo", gemini_cmd)
         self.assertNotIn("--force", cursor)
         self.assertNotIn("--force", cursor_cmd)
+        self.assertIsNotNone(cursor)
+        self.assertIsNotNone(cursor_cmd)
+        assert cursor is not None and cursor_cmd is not None
+        self.assertIn("--trust", cursor)
+        self.assertIn("--trust", cursor_cmd)
         self.assertIn("--yolo", opted)
         custom = bridge.agent_argv(_cfg(command="gemini -p {prompt} --yolo"), "/brief")
         self.assertNotIn("--yolo", custom)

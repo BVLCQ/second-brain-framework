@@ -66,6 +66,9 @@ WATCH_MUTATION_DENIES: tuple[str, ...] = (
 )
 # Flags de bypass total dos presets não-claude. Saem do noturno, do painel e da TUI.
 # Um terminal interativo com o dono presente só as recupera com allow_bypass=True (padrão OFF).
+# `--trust` do cursor NÃO entra aqui: só responde a pergunta de confiança do diretório
+# (o cérebro já escolheu essa pasta). Não libera comando. `--force`/`-f`/`--yolo` é que
+# significam "rodar tudo" e continuam bypass.
 BYPASS_FLAGS: frozenset[str] = frozenset({
     "--force",
     "--full-auto",
@@ -75,7 +78,7 @@ BYPASS_FLAGS: frozenset[str] = frozenset({
 NIGHTLY_SAFE_PRESETS: frozenset[str] = frozenset({"claude"})
 
 PRESETS: dict[str, list[str]] = {
-    "cursor": ["cursor-agent", "-p", "--force", "--output-format", "text", "{prompt}"],
+    "cursor": ["cursor-agent", "-p", "--trust", "--force", "--output-format", "text", "{prompt}"],
     "claude": ["claude", "-p", "{prompt}", "--permission-mode", "dontAsk",
                "--allowedTools", *HEADLESS_TOOLS],
     "codex": ["codex", "exec", "--full-auto", "{prompt}"],
