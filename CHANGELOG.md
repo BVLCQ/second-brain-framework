@@ -1,3 +1,11 @@
+## 2.69.1 — O Cursor no painel passa da pergunta de confiança do diretório
+
+> Resumo: Escolher o Cursor como agente no painel ou no TUI não para mais na pergunta "você confia neste diretório?". O cérebro responde essa pergunta sozinho, porque a pasta já é a do cérebro. Continua sem liberar todo comando.
+
+- **Por quê.** O Cursor headless exige `--trust` (ou `--force`) para aceitar a pasta. O painel e o TUI tiram o `--force` de propósito — essa flag manda rodar tudo — e não passavam o `--trust`. A rodada morria na pergunta e a janela da colheita fechava em seguida, sem o agente ter feito nada.
+- **O que muda.** O preset do Cursor leva `--trust`. Essa flag não é bypass: só confirma a pasta que o cérebro já escolheu. `--force` continua de fora no painel, no TUI e no noturno. O noturno segue sem subir o Cursor.
+- **Testes.** O argv do painel, do TUI e do noturno traz `--trust` e não traz `--force`.
+
 ## 2.69.0 — One-pager com a evolução da solução
 
 > Resumo: O one-pager de cada oportunidade ganhou uma linha "Evolução da solução" no Resumo. Ela conta como a oportunidade foi mapeada e como a análise a mudou: título reformulado, mudanças de status com o motivo, o projeto ou entregável que passou a resolvê-la e as notas do dono. Quando a oportunidade virou parte de um projeto depois que o one-pager foi escrito, a primeira linha avisa que o Detalhamento é a ideia de antes. O título do doc também passa a acompanhar o Brain.

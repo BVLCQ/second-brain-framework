@@ -164,6 +164,10 @@ class OpenRunnerTests(unittest.TestCase):
                 tui_argv = bridge.agent_argv(self._cfg(runner={"agent": preset_name}), "/dump")
                 self.assertIsNotNone(tui_argv, preset_name)
                 self.assertNotIn(bypass_flag, tui_argv, preset_name)
+                if preset_name == "cursor":
+                    assert night_argv is not None and tui_argv is not None
+                    self.assertIn("--trust", night_argv)
+                    self.assertIn("--trust", tui_argv)
                 opted = bridge.agent_argv(self._cfg(runner={"agent": preset_name}), "/dump", allow_bypass=True)
                 self.assertIn(bypass_flag, opted, preset_name)
 
@@ -370,6 +374,8 @@ class OpenRunnerTests(unittest.TestCase):
         with mock.patch("shutil.which", return_value="/bin/cursor-agent"):
             cursor = bridge.agent_argv(self._cfg(runner={"agent": "cursor"}), "/dump")
         self.assertNotIn("--force", cursor)
+        assert cursor is not None
+        self.assertIn("--trust", cursor)
 
         with tempfile.TemporaryDirectory() as td:
             b = _make_brain(Path(td), '\n[runner]\nagent = "claude"\n')
