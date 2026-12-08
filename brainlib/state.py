@@ -282,6 +282,9 @@ class Opportunity:
     evidence: list[str] = field(default_factory=list)   # fontes (artefatos/RAW) que reforçam a oportunidade
     evidence_count: int = 0
     status_history: list[dict] = field(default_factory=list)   # {date, from, to, reason}
+    # marcos da solução, na ordem do ledger: {date, kind: mapeada|reformulada|status|promovida|nota, ...} — a
+    # "Evolução da solução" do one-pager (como a oportunidade foi vista ao ser mapeada e como a análise a mudou)
+    timeline: list[dict] = field(default_factory=list)
     source: str = ""
     prov: str = ""
     by: str = ""
@@ -748,6 +751,12 @@ def _apply_portfolio(st: State, ev: dict, t: str, eid: str, data: dict, when: da
                 prov=ev.get("prov", ""), by=ev.get("by", ""), added=when,
                 status=data.get("status", "ideia"))
         o = st.opportunities[eid]
+        if t == "opportunity.added":
+            o.timeline.append({"date": when, "kind": "mapeada", "title": data["title"], "source": ev.get("source", "")})
+        elif t == "opportunity.updated" and data.get("title") and data["title"] != o.title:
+            o.timeline.append({"date": when, "kind": "reformulada", "title": data["title"], "from": o.title})
+        if t == "opportunity.updated" and data.get("note") and ev.get("by") == "owner":
+            o.timeline.append({"date": when, "kind": "nota", "text": data["note"]})
         if t in ("opportunity.added", "opportunity.updated"):
             for f in ("title", "area", "process", "kind", "problem", "suggestion", "gain", "goal", "project"):
                 if data.get(f):
@@ -764,6 +773,8 @@ def _apply_portfolio(st: State, ev: dict, t: str, eid: str, data: dict, when: da
         elif t == "opportunity.status":
             o.status_history.append({"date": when, "from": o.status, "to": data["status"],
                                      "reason": data.get("reason", "")})
+            o.timeline.append({"date": when, "kind": "status", "from": o.status, "to": data["status"],
+                               "reason": data.get("reason", "")})
             o.status = data["status"]
             for d in o.docs:                 # o ok do fecho serve para o status em que foi dado: mudou, pede de novo
                 if not d.closed:
@@ -779,6 +790,8 @@ def _apply_portfolio(st: State, ev: dict, t: str, eid: str, data: dict, when: da
             o.project = data.get("project")
             o.deliverable = data.get("deliverable")
             o.promoted = "deliverable" if o.deliverable else ("project" if o.project else "goal")
+            o.timeline.append({"date": when, "kind": "promovida", "goal": o.goal, "project": o.project,
+                               "deliverable": o.deliverable})
         o.last_activity = when
 
     elif t.startswith("doc."):

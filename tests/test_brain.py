@@ -1029,7 +1029,7 @@ class DashboardAssetTests(unittest.TestCase):
         "pdf text", "pdf render", "video transcribe", "video frames", "person merge", "person resolve",
         "raw archive", "raw sort", "ask add", "ask applied", "opportunity evidence",
         "oppdrive status", "oppdrive onepager", "oppdrive record", "oppdrive suggested",
-        "oppdrive build", "oppdrive sync", "oppdrive synced", "oppdrive restyle", "oppdrive links",
+        "oppdrive build", "oppdrive sync", "oppdrive synced", "oppdrive restyle", "oppdrive links", "oppdrive upgrade",
         "oppdrive close", "oppdrive closed", "oppdrive renamed",
         "action not-dup",
         "feedback pushed", "feedback failed",   # recuperação manual (o push morreu depois de criar) — agente/terminal

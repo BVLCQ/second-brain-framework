@@ -24,9 +24,11 @@ from . import model, planning, share, util
 RANGE = "brain:"                    # prefixo dos intervalos nomeados que o cérebro mantém
 STAMP = "carimbo"
 HEAD = [("area", "Área"), ("tipo", "Tipo"), ("status", "Status")]
-BODY = [("problema", "Problema"), ("sugestao", "Sugestão"), ("ganho", "Ganho esperado"), ("prioridade", "Prioridade"),
-        ("relacionado", "Relacionado"), ("arquivos", "Arquivos relacionados"), ("fontes", "Fontes (para auditoria)")]
-KEYS = [k for k, _ in HEAD + BODY]
+BODY = [("problema", "Problema"), ("sugestao", "Sugestão"), ("evolucao", "Evolução da solução"),
+        ("ganho", "Ganho esperado"), ("prioridade", "Prioridade"), ("relacionado", "Relacionado"),
+        ("arquivos", "Arquivos relacionados"), ("fontes", "Fontes (para auditoria)")]
+TITLE = "titulo"                    # o título do doc (`OPP-####: Título`), também intervalo nomeado: acompanha o Brain
+KEYS = [TITLE] + [k for k, _ in HEAD + BODY]
 LABEL = dict(HEAD + BODY)
 NONE = "não consta"
 # padrão de tabela (marca da instância, `[oppdrive.brand]`): cabeçalho/rótulo na cor da marca com texto branco em
@@ -148,6 +150,59 @@ def _related_line(b, o, ln: str) -> str:
     return ln
 
 
+def _status_label(s: str) -> str:
+    return (s or "").replace("-", " ")
+
+
+def _short(text: str, n: int = 180) -> str:
+    text = re.sub(r"\s+", " ", text or "").strip()
+    return text if len(text) <= n else text[:n - 1].rsplit(" ", 1)[0] + "…"
+
+
+def evolution(b, o) -> str:
+    """A "Evolução da solução": como a oportunidade foi mapeada e como a análise a mudou (reformulação, status, projeto
+    que a resolve, notas do dono), na ordem do ledger. Se ela virou parte de um projeto depois que o one-pager foi
+    escrito, a primeira linha avisa que o Detalhamento é a ideia de antes da análise."""
+    day = lambda d: d.strftime("%d/%m/%Y") if d else "—"          # noqa: E731
+    promoted = [e for e in o.timeline if e["kind"] == "promovida"]
+    lines = []
+    for e in o.timeline:
+        k, when = e["kind"], day(e["date"])
+        if k == "mapeada":
+            lines.append(f"{when} · Mapeada como “{e['title']}”")
+        elif k == "reformulada":
+            if lines and lines[-1].startswith(f"{when} · Reformulada"):
+                lines.pop()                                   # várias no mesmo dia: vale a última
+            lines.append(f"{when} · Reformulada: “{e['title']}”")
+        elif k == "status":
+            if e["to"] == "em-andamento" and any(p["date"] == e["date"] for p in promoted):
+                continue                                      # a promoção já diz isso
+            why = f" — {_short(e['reason'])}" if e.get("reason") else ""
+            lines.append(f"{when} · {_status_label(e['from']).capitalize()} → {_status_label(e['to'])}{why}")
+        elif k == "promovida":
+            if e.get("deliverable"):
+                where = f"entregável {_plan_label(b, e['deliverable'])}" + (f", do projeto {_plan_label(b, e['project'])}"
+                                                                          if e.get("project") else "")
+            elif e.get("project"):
+                where = f"projeto {_plan_label(b, e['project'])}"
+            else:
+                where = f"goal {_plan_label(b, e['goal'])}" if e.get("goal") else "PLANNING"
+            lines.append(f"{when} · Agrupada na análise: virou {where}")
+        elif k == "nota":
+            text = re.sub(r"^\s*dono\s*(\([^)]*\))?\s*:\s*", "", e["text"], flags=re.I)   # "Dono (07/12): …" já tem data
+            lines.append(f"{when} · Nota do dono: {_short(text, 220)}")
+    if o.project or o.deliverable:
+        last = promoted[-1] if promoted else None
+        where = (f"projeto {_plan_label(b, o.project)}" if o.project else "PLANNING") \
+            + (f" (entregável {o.deliverable})" if o.deliverable else "")
+        doc = next((d for d in o.docs if d.kind == "one-pager" and d.ref), None)
+        head = f"Desde {day(last['date'])}, resolvida pelo {where}." if last else f"Resolvida pelo {where}."
+        if last and doc and doc.date and doc.date < last["date"]:
+            head += f" O Detalhamento abaixo é a ideia de {day(doc.date)}, de antes dessa análise."
+        lines.insert(0, head)
+    return "\n".join(lines) or NONE
+
+
 def fields(b, oid: str) -> tuple[str, dict]:
     """(título, {campo: texto}) — o Resumo como o Brain o vê agora. Mesma base do `share opportunity`."""
     title, sections, sources = share._sections_opportunity(b, model.build(b), oid)
@@ -157,8 +212,9 @@ def fields(b, oid: str) -> tuple[str, dict]:
     related = [f"{d.title or d.ref} — {d.ref}" for d in o.docs if d.kind not in NO_LINK_KINDS]
     rel = [_related_line(b, o, ln) for ln in sec["Relacionado"]]
     src = [f"origem: {source_line(b, o, o.source)}"] + [f"evidência: {source_line(b, o, e)}" for e in o.evidence]
-    out = {"area": area.group(1), "tipo": area.group(2), "status": area.group(3),
-           "problema": sec["Problema"], "sugestao": sec["Sugestão"], "ganho": sec["Ganho esperado"],
+    out = {TITLE: f"{oid}: {title}", "area": area.group(1), "tipo": area.group(2), "status": area.group(3),
+           "problema": sec["Problema"], "sugestao": sec["Sugestão"], "evolucao": evolution(b, o),
+           "ganho": sec["Ganho esperado"],
            "prioridade": sec["Prioridade"], "relacionado": rel, "arquivos": related, "fontes": src}
     return title, {k: expand(b, "\n".join(v) if isinstance(v, list) else v or NONE) or NONE for k, v in out.items()}
 
@@ -227,6 +283,9 @@ def parse_markdown(text: str) -> dict:
         rows.append(cells)
     by_label = {norm(lab).lower(): k for k, lab in HEAD + BODY}
     out = {}
+    h1 = next((ln[2:].strip() for ln in text.splitlines() if ln.startswith("# ")), None)
+    if h1 and rows:                                  # título do doc (também do Brain): editado no Docs = divergência
+        out[TITLE] = re.sub(r"\\(.)", r"\1", h1)
     for i, cells in enumerate(rows):
         keys = [by_label.get(norm(c).lower()) for c in cells]
         if keys and all(k in dict(HEAD) for k in keys) and i + 1 < len(rows):
@@ -488,7 +547,7 @@ def build_requests(title: str, oid: str, f: dict, detail: str, end: int, lk: dic
     pl.table([[(lab, None, True) for _, lab in HEAD], [(f[k], k, False) for k, _ in HEAD]], [(0, c) for c in range(len(HEAD))], lk)
     pl.para("h2", "Resumo")
     pl.para("meta", stamp(), named=STAMP)
-    pl.para("h1", f"{oid}: {title}")
+    pl.para("h1", f"{oid}: {title}", named=TITLE)
     head: list[dict] = []
     if end > 2:
         head.append({"deleteContentRange": {"range": {"startIndex": 1, "endIndex": end - 1}}})
@@ -496,6 +555,67 @@ def build_requests(title: str, oid: str, f: dict, detail: str, end: int, lk: dic
              {"updateParagraphStyle": {"range": {"startIndex": 1, "endIndex": 2},
                                        "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"}, "fields": "namedStyleType"}}]
     return head + pl.reqs
+
+
+def _cell_text(cell: dict) -> str:
+    return "".join(x.get("textRun", {}).get("content", "") for p in cell.get("content", [])
+                   for x in p.get("paragraph", {}).get("elements", []))
+
+
+def upgrade_requests(doc: dict, f: dict, missing: list[str], lk: dict | None = None) -> tuple[list[dict], list[str]]:
+    """Pedidos que trazem um one-pager já escrito para o template atual sem tocar no Detalhamento: cada linha nova do
+    Resumo (`missing` ∩ BODY) entra logo abaixo da linha que a antecede em BODY, com o valor num intervalo nomeado; o
+    título (`titulo`) ganha o intervalo nomeado sobre o título que já está no doc e passa a acompanhar o Brain.
+    `doc` = JSON do `read_doc`. Devolve (pedidos, campos que eles escrevem). Tudo de baixo para cima: o que muda num
+    ponto do doc nunca desloca um índice que ainda vai ser usado."""
+    content = _body(doc)
+    tables = [e for e in content if "table" in e][:2]
+    if len(tables) < 2:
+        raise ValueError("o doc não tem as duas tabelas do Resumo")
+    t2 = tables[1]
+    rows = t2["table"]["tableRows"]
+    at = {norm(_cell_text(r["tableCells"][0])).lower(): i for i, r in enumerate(rows)}
+    order = [k for k, _ in BODY]
+    todo: list[tuple[int, str]] = []
+    for k in order:
+        if k not in missing or norm(LABEL[k]).lower() in at:
+            continue
+        prev = next((at[norm(LABEL[p]).lower()] for p in reversed(order[:order.index(k)]) if norm(LABEL[p]).lower() in at), None)
+        if prev is not None:
+            todo.append((prev, k))
+    reqs, done = [], []
+    loc = {"index": t2["startIndex"]}
+    pt = lambda v: {"magnitude": v, "unit": "PT"}           # noqa: E731
+    for r_idx, k in sorted(todo, reverse=True):              # de baixo para cima
+        start = rows[r_idx]["endIndex"]                      # a linha nova começa onde a âncora termina
+        value, lab = f[k], LABEL[k]
+        reqs.append({"insertTableRow": {"tableCellLocation": {"tableStartLocation": loc, "rowIndex": r_idx, "columnIndex": 0},
+                                        "insertBelow": True}})
+        reqs.append({"insertText": {"location": {"index": start + 4}, "text": value}})
+        reqs.append({"createNamedRange": {"name": RANGE + k, "range": {"startIndex": start + 4, "endIndex": start + 4 + u16(value)}}})
+        reqs.append({"insertText": {"location": {"index": start + 2}, "text": lab}})
+        a_lab, z_lab = start + 2, start + 2 + u16(lab)
+        a_val = z_lab + 2
+        z_val = a_val + u16(value)
+        reqs.append({"updateTableCellStyle": {"tableRange": {"tableCellLocation": {"tableStartLocation": loc, "rowIndex": r_idx + 1,
+                                                                                 "columnIndex": 0}, "rowSpan": 1, "columnSpan": 1},
+                                              "tableCellStyle": {"backgroundColor": HEAD_BG}, "fields": "backgroundColor"}})
+        reqs.append({"updateTextStyle": {"range": {"startIndex": a_lab, "endIndex": z_val}, "textStyle": {
+            "bold": False, "italic": False, "foregroundColor": BLACK, "fontSize": pt(10), "weightedFontFamily": {"fontFamily": FONT}},
+            "fields": "bold,italic,foregroundColor,fontSize,weightedFontFamily"}})
+        reqs.append({"updateTextStyle": {"range": {"startIndex": a_lab, "endIndex": z_lab},
+                                         "textStyle": {"bold": True, "foregroundColor": WHITE}, "fields": "bold,foregroundColor"}})
+        reqs += link_text(value, a_val, lk or {})
+        done.append(k)
+    if TITLE in missing:                                      # o título fica acima das tabelas: por último
+        h1 = next((e for e in content if "paragraph" in e and e["startIndex"] < tables[0]["startIndex"]
+                   and e["paragraph"].get("paragraphStyle", {}).get("namedStyleType") == "HEADING_1"), None)
+        if h1 and h1["endIndex"] - 1 > h1["startIndex"]:
+            reqs.append({"createNamedRange": {"name": RANGE + TITLE,
+                                              "range": {"startIndex": h1["startIndex"], "endIndex": h1["endIndex"] - 1}}})
+            reqs.append({"replaceNamedRangeContent": {"namedRangeName": RANGE + TITLE, "text": f[TITLE]}})
+            done.append(TITLE)
+    return reqs, done
 
 
 def sync_requests(f: dict, keys: list[str]) -> list[dict]:
@@ -515,7 +635,9 @@ def compare(brain: dict, last: dict | None, doc: dict | None) -> dict:
     if doc is not None and not doc:
         return {"state": "resumo-ausente", "changed": [], "divergent": []}
     doc = doc or {}
-    edited = [k for k in KEYS if k in doc and not same(doc[k], last.get(k))]
+    # só se compara o que o cérebro já escreveu: campo que o doc ainda não tem como intervalo (template anterior) não é
+    # edição de ninguém — é o `oppdrive upgrade` que o traz
+    edited = [k for k in KEYS if k in doc and k in last and not same(doc[k], last[k])]
     divergent = [k for k in edited if not same(doc[k], brain[k])]
     changed = [k for k in KEYS if not same(brain[k], last.get(k)) and k not in edited]
     state = "divergente" if divergent else "desatualizado" if changed else "ok"

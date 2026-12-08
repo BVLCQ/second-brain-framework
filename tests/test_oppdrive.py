@@ -363,6 +363,81 @@ class OppDriveTests(unittest.TestCase):
             proj = onepager.fields(b, "OPP-0002")[1]["relacionado"]
             self.assertRegex(proj, r"^Projeto — PROJ-\d+: Fila única$")       # sem progresso: sem `— —` no fim
 
+    def test_evolution_tells_how_the_analysis_changed_the_opportunity(self):
+        """A "Evolução da solução" conta como a oportunidade foi mapeada e como a análise a mudou; se virou entregável
+        depois que o one-pager foi escrito, avisa que o Detalhamento é a ideia de antes."""
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._linked(td)
+            self._ok(td, "opportunity", "update", "OPP-0001", "--title", "Roteamento ao IC certo", "--by", "owner",
+                     "--note", "vai para o projeto de intake")
+            self._ok(td, "opportunity", "promote", "OPP-0001", "--level", "deliverable", "--project", "PROJ-1", "--approval", "ok")
+            b = _brain_of(td)
+            o = b.state.opportunities["OPP-0001"]
+            self.assertEqual([e["kind"] for e in o.timeline], ["mapeada", "reformulada", "nota", "promovida", "status"])
+            ev = onepager.fields(b, "OPP-0001")[1]["evolucao"].splitlines()
+            self.assertTrue(ev[0].startswith("Desde ") and "PROJ-1: Projeto" in ev[0], ev[0])
+            self.assertIn("· Mapeada como “Roteamento de tickets”", ev[1])
+            self.assertIn("· Reformulada: “Roteamento ao IC certo”", ev[2])
+            self.assertIn("Nota do dono: vai para o projeto de intake", ev[3])
+            self.assertRegex(ev[4], r"Agrupada na análise: virou entregável PROJ-1\.\d+: .* do projeto PROJ-1: Projeto")
+            self.assertFalse(any("→ em andamento" in ln for ln in ev))         # a promoção já diz isso
+            self.assertEqual(len(ev), 5)
+            self.assertEqual(onepager.fields(b, "OPP-0001")[1]["titulo"], "OPP-0001: Roteamento ao IC certo")
+
+    def test_upgrade_adds_rows_without_touching_detail(self):
+        """Doc escrito no template anterior: o `sync` não tenta escrever num intervalo que não existe; o `upgrade` põe a
+        linha nova abaixo de Sugestão e o intervalo do título, e registra só o que escreveu."""
+        with tempfile.TemporaryDirectory() as td:
+            self._setup(td)
+            self._linked(td)
+            detail, plan = self._write(td, "d.md", "### Proposta\n- fila única\n"), Path(td) / "plan.json"
+            self._ok(td, "oppdrive", "build", "OPP-0001", "--detail", str(detail), "--end", "2", "--out", str(plan))
+            p = json.loads(plan.read_text())
+            for k in ("evolucao", "titulo"):                                # simula um doc do template anterior
+                p["fields"].pop(k)
+            plan.write_text(json.dumps(p), "utf-8")
+            self._ok(td, "oppdrive", "synced", "OPP-0001", "--plan", str(plan))
+            self.assertEqual(self._status(td)["upgrade"], ["titulo", "evolucao"])
+            self.assertIn("Resumo sem titulo, evolucao", self._ok(td, "oppdrive", "status", "--pending"))
+            self._ok(td, "opportunity", "update", "OPP-0001", "--gain", "menos retrabalho", "--by", "owner")
+            out = Path(td) / "sync.json"
+            self._ok(td, "oppdrive", "sync", "OPP-0001", "--out", str(out))
+            names = [r["replaceNamedRangeContent"]["namedRangeName"] for r in json.loads(out.read_text())["requests"]]
+            self.assertEqual(names, ["brain:ganho", "brain:carimbo"])        # nada de intervalo que o doc não tem
+            snap = self._write(td, "snap.md", "# OPP-0001: Título antigo do doc\n\n| **Problema** | triagem manual |\n")
+            self._ok(td, "oppdrive", "sync", "OPP-0001", "--snapshot", str(snap), "--out", str(out))
+            self.assertNotEqual(json.loads(out.read_text())["state"], "divergente")   # título nunca escrito pelo Brain
+            cell = lambda at, text: {"startIndex": at, "endIndex": at + len(text) + 1, "content": [{"paragraph": {   # noqa: E731
+                "elements": [{"startIndex": at + 1, "endIndex": at + len(text) + 1, "textRun": {"content": text + "\n"}}]}}]}
+            row = lambda at, a, b: {"startIndex": at, "endIndex": at + len(a) + len(b) + 5,                         # noqa: E731
+                                    "tableCells": [cell(at + 1, a), cell(at + 2 + len(a) + 1, b)]}
+            r0 = row(60, "Problema", "triagem manual")
+            r1 = row(r0["endIndex"], "Sugestão", "fila")
+            r2 = row(r1["endIndex"], "Ganho esperado", "x")
+            doc = {"documentId": DOC, "body": {"content": [
+                {"startIndex": 1, "endIndex": 30, "paragraph": {"paragraphStyle": {"namedStyleType": "HEADING_1"},
+                                                               "elements": [{"textRun": {"content": "x" * 28 + "\n"}}]}},
+                {"startIndex": 40, "endIndex": 55, "table": {"rows": 2, "columns": 3, "tableRows": []}},
+                {"startIndex": 59, "endIndex": r2["endIndex"] + 1, "table": {"rows": 3, "columns": 2, "tableRows": [r0, r1, r2]}}]}}
+            dj = Path(td) / "doc.json"
+            dj.write_text(json.dumps(doc), "utf-8")
+            up = Path(td) / "up.json"
+            self._ok(td, "oppdrive", "upgrade", "OPP-0001", "--doc-json", str(dj), "--out", str(up))
+            u = json.loads(up.read_text())
+            self.assertEqual(u["writes"], ["evolucao", "titulo"])
+            reqs = u["requests"]
+            self.assertEqual(reqs[0]["insertTableRow"]["tableCellLocation"]["rowIndex"], 1)    # abaixo de Sugestão
+            self.assertEqual(reqs[1]["insertText"]["location"]["index"], r1["endIndex"] + 4)   # célula do valor
+            self.assertEqual(reqs[3]["insertText"], {"location": {"index": r1["endIndex"] + 2}, "text": "Evolução da solução"})
+            self.assertEqual(reqs[-2]["createNamedRange"], {"name": "brain:titulo", "range": {"startIndex": 1, "endIndex": 29}})
+            self.assertEqual(reqs[-1]["replaceNamedRangeContent"]["text"], "OPP-0001: Roteamento de tickets")
+            self.assertFalse(any("deleteContentRange" in r for r in reqs))   # o Detalhamento não se toca
+            self.assertEqual(u["fields"]["ganho"], p["fields"]["ganho"])     # só registra o que escreveu
+            self._ok(td, "oppdrive", "synced", "OPP-0001", "--plan", str(up))
+            self.assertEqual(self._status(td)["upgrade"], [])
+            self.assertIn("✓", self._ok(td, "validate"))
+
     def test_rename_follows_opportunity_title(self):
         with tempfile.TemporaryDirectory() as td:
             self._setup(td)
