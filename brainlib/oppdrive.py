@@ -125,6 +125,7 @@ def entry(b: Brain, o) -> dict:
                          or any(d.ref in od.synced.get("arquivos", "") for od in onepager_)}
                         for d in related],
             "template": ("novo" if onepager_[0].synced else "antigo") if onepager_ else None,
+            "upgrade": missing_keys(onepager_[0]) if onepager_ else [],
             "rename": rename_items(o), "todo": todo}
 
 
@@ -207,6 +208,32 @@ def restyle(b: Brain, oid: str, doc_json: str) -> dict:
             "writeControl": {"writeMode": "EDIT"}, "requests": reqs}
 
 
+def missing_keys(d) -> list[str]:
+    """Campos do Resumo que o template atual tem e este doc (já no template novo) ainda não: sem o intervalo nomeado,
+    `replaceNamedRangeContent` falharia — quem traz o doc para o template atual é o `oppdrive upgrade`."""
+    return [k for k in onepager.KEYS if k not in d.synced] if d is not None and d.synced else []
+
+
+def upgrade(b: Brain, oid: str, doc_json: str) -> dict:
+    o, d = _doc(b, oid)
+    if d is None or not d.synced:
+        raise util.BrainError(f"{oid} sem one-pager no template novo — `oppdrive build` já sai no template atual", code=4)
+    doc = json.loads(doc_json)
+    got = doc.get("content", doc).get("documentId")
+    if got and got != d.ref:
+        raise util.BrainError(f"o JSON é do doc {got}, não do one-pager da {oid} ({d.ref})", code=4)
+    missing = missing_keys(d)
+    _, f = onepager.fields(b, oid)
+    lk = onepager.links(b, oid, f)
+    try:
+        reqs, done = onepager.upgrade_requests(doc, f, missing, lk)
+    except ValueError as e:
+        raise util.BrainError(f"{oid}: {e} — nada a aplicar", code=4)
+    # registra só o que estes pedidos escrevem; o resto do Resumo segue com o que já estava (o `sync` cuida dele)
+    return {"id": oid, "documentId": d.ref, "mode": "upgrade", "missing": missing, "writes": done,
+            "fields": {**d.synced, **{k: f[k] for k in done}}, "writeControl": {"writeMode": "EDIT"}, "requests": reqs}
+
+
 def sync(b: Brain, oid: str, snapshot: str | None, force: bool = False, source: str = "") -> dict:
     o, d = _doc(b, oid)
     if d is None:
@@ -235,8 +262,15 @@ def sync(b: Brain, oid: str, snapshot: str | None, force: bool = False, source: 
         _, qid, _ = ask.add(b, text, opts, [oid, d.ref], "confirmacao", source=source or f"drive:{d.ref}")
         plan.update(requests=[], ask=qid)
         return plan
-    keys = onepager.KEYS if force else cmp["changed"]
+    missing = missing_keys(d)
+    keys = [k for k in (onepager.KEYS if force else cmp["changed"]) if k not in missing]
     plan["requests"] = onepager.sync_requests(f, keys)
+    plan["changed"] = [k for k in plan["changed"] if k not in missing]
+    if missing:
+        plan["missing"] = missing
+        plan["hint"] = f"o doc ainda não tem {', '.join(missing)}: `oppdrive upgrade {oid} --doc-json …` (read_doc)"
+        if not plan["changed"] and plan["state"] == "desatualizado":
+            plan["state"] = "ok"
     return plan
 
 
@@ -310,7 +344,7 @@ def cmd(args, b: Brain) -> None:
         rid = root(b)
         rows = status(b, args.id)
         if args.pending:
-            rows = [r for r in rows if r["todo"] or r["upload"] or r["rename"]
+            rows = [r for r in rows if r["todo"] or r["upload"] or r["rename"] or r["upgrade"]
                     or any(not x["in_onepager"] for x in r["related"])]
         if args.json:
             print(json.dumps({"root": rid, "opportunities": rows}, ensure_ascii=False, indent=2))
@@ -322,6 +356,7 @@ def cmd(args, b: Brain) -> None:
             print(f"{r['id']} · {todo}" + (f" · {loose} arquivo(s) a sugerir no one-pager" if loose else "")
                   + (f" · {len(r['upload'])} documento(s) a subir para Fontes" if r["upload"] else "")
                   + (f" · {len(r['rename'])} a renomear (título mudou)" if r["rename"] else "")
+                  + (f" · Resumo sem {', '.join(r['upgrade'])} (`oppdrive upgrade`)" if r["upgrade"] else "")
                   + f" · {r['folder_title']}")
         if not rows:
             print("nada pendente")
@@ -351,7 +386,7 @@ def cmd(args, b: Brain) -> None:
             print(json.dumps({k: v for k, v in plan.items() if k != "requests"} | {"n_requests": len(plan["requests"])},
                              ensure_ascii=False, indent=2))
             return
-        msg = {"ok": "Resumo em dia — nada a escrever",
+        msg = {"ok": "Resumo em dia — nada a escrever" + (f" ({plan['hint']})" if plan.get("missing") else ""),
                "desatualizado": (f"{len(plan['requests'])} pedido(s) em {args.out}: " if args.out else
                                  "rode de novo com --out para gerar os pedidos: ") + ", ".join(plan["changed"]),
                "template-antigo": plan.get("hint", ""),
@@ -360,6 +395,12 @@ def cmd(args, b: Brain) -> None:
         if args.force and plan["requests"]:
             msg = f"--force: {len(plan['requests'])} pedido(s) em {args.out}"
         print(f"{args.id} · {plan['state']} · {msg}")
+    elif c == "upgrade":
+        root(b)
+        plan = upgrade(b, args.id, _read(args.doc_json) or "{}")
+        _write_plan(args.out, plan)
+        print(f"✓ {args.id} · {len(plan['requests'])} pedidos em {args.out} ({', '.join(plan['writes']) or 'nada a acrescentar'})"
+              + (" — update_doc (EDIT); depois `oppdrive synced --plan`" if plan["requests"] else ""))
     elif c == "links":
         root(b)
         plan = links_plan(b, args.id, _read(args.doc_json) or "{}")
@@ -566,6 +607,11 @@ def add_parsers(sub) -> None:
     x.add_argument("--out", required=True, help="arquivo JSON do plano (documentId, requests, fields)")
     x.add_argument("--force", action="store_true", help="reescrever doc já no template novo (só por pedido do dono)")
     x = s.add_parser("restyle", help="padrão visual de tabela ([oppdrive.brand]) nas tabelas do Resumo de um doc já escrito")
+    x.add_argument("id")
+    x.add_argument("--doc-json", required=True, help="o JSON do read_doc desse one-pager (arquivo)")
+    x.add_argument("--out", required=True, help="arquivo JSON do plano")
+    x = s.add_parser("upgrade", help="traz um one-pager já escrito para o template atual (linhas novas do Resumo, título "
+                                     "que acompanha o Brain) sem tocar no Detalhamento")
     x.add_argument("id")
     x.add_argument("--doc-json", required=True, help="o JSON do read_doc desse one-pager (arquivo)")
     x.add_argument("--out", required=True, help="arquivo JSON do plano")

@@ -2578,7 +2578,7 @@ class CoverageTest(unittest.TestCase):
         "pdf text", "pdf render", "video transcribe", "video frames", "person merge",
         "raw archive", "raw sort", "ask add", "ask applied",
         "oppdrive status", "oppdrive onepager", "oppdrive record", "oppdrive suggested",   # porta do Drive: quem cria é o agente
-        "oppdrive build", "oppdrive sync", "oppdrive synced", "oppdrive restyle", "oppdrive links",    # (e quem mantém o Resumo)
+        "oppdrive build", "oppdrive sync", "oppdrive synced", "oppdrive restyle", "oppdrive links", "oppdrive upgrade",    # (e quem mantém o Resumo)
         "oppdrive close", "oppdrive closed", "oppdrive renamed",    # fecho: o dono aprova no chat, o agente executa no Drive (renamed: nome segue o título)
         "action not-dup",     # julgamento do agente sobre um par de candidatas; o dono decide pela proposta
         "feedback revise", "feedback pushed", "feedback failed",   # revise = corrigir texto no terminal; recuperação manual (o push morreu depois de criar) — agente/terminal

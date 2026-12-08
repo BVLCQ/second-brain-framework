@@ -126,7 +126,7 @@ somente-leitura para o mundo.
    - **Quem lê o one-pager não tem acesso ao Brain.** Todo ID aparece como `ID: Título`; ID de OPP com one-pager
      vira link para ele.
    - **O one-pager tem duas metades.** **Resumo** = duas tabelas derivadas do
-     ledger (área/tipo/status; problema, sugestão, ganho, prioridade, relacionado,
+     ledger (área/tipo/status; problema, sugestão, evolução da solução, ganho, prioridade, relacionado,
      arquivos, fontes): é do cérebro — **alterou no Brain, altera na tabela**, sem
      aprovação, só pelos intervalos nomeados `brain:*` (`brain oppdrive sync`,
      `writeMode = EDIT`). **Detalhamento** = proposta de solução, procedimentos, o

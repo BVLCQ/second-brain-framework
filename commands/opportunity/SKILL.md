@@ -98,6 +98,13 @@ título da OPP (passo 7b). Nada fora da raiz.
    branco, corpo preto 10 pt, bordas cinza — o `build` já sai assim). Doc escrito antes do padrão: `read_doc` (o resultado grande cai num
    arquivo salvo) → `./brain oppdrive restyle OPP-#### --doc-json <esse arquivo> --out <scratch>/style-OPP-####.json` →
    `update_doc` (EDIT) com os pedidos → `oppdrive synced --plan`. Só estilo: nenhum texto muda.
+5c. **Template atual** (`status` com `upgrade` não vazio — linha do Resumo que o doc ainda não tem, como a "Evolução da
+   solução", ou o título sem intervalo nomeado): `read_doc` → `./brain oppdrive upgrade OPP-#### --doc-json <arquivo salvo>
+   --out <scratch>/up-OPP-####.json` → `update_doc` (EDIT) com os pedidos → `oppdrive synced --plan`. Põe a linha nova no
+   lugar dela e o título passa a acompanhar o Brain; o Detalhamento não se toca. Até lá o `sync` escreve só o que o doc tem.
+   A **Evolução da solução** é do Brain: como a OPP foi mapeada e como a análise a mudou (título, status, projeto que a
+   resolve, notas do dono). Se ela virou entregável depois do doc escrito, a primeira linha avisa que o Detalhamento é a
+   ideia de antes — o agente não reescreve o Detalhamento por isso (ele é de quem edita).
 6. **Arquivo relacionado** (`related` com `in_onepager: false`): já está no ledger, então entra no Resumo pelo passo 5
    (linha "Arquivos relacionados"). Nada de sugestão para isso.
 6b. **Fontes** (`todo` tem `fontes`, ou `upload` não vazio e a pasta já existe): só **documentos** — o `status` já separa:

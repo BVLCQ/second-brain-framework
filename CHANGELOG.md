@@ -1,3 +1,12 @@
+## 2.69.0 — One-pager com a evolução da solução
+
+> Resumo: O one-pager de cada oportunidade ganhou uma linha "Evolução da solução" no Resumo. Ela conta como a oportunidade foi mapeada e como a análise a mudou: título reformulado, mudanças de status com o motivo, o projeto ou entregável que passou a resolvê-la e as notas do dono. Quando a oportunidade virou parte de um projeto depois que o one-pager foi escrito, a primeira linha avisa que o Detalhamento é a ideia de antes. O título do doc também passa a acompanhar o Brain.
+
+- **Por quê.** Oportunidades mapeadas uma a uma depois são agrupadas em projetos, e a forma de resolver muda. O Resumo já mostrava o estado novo, mas o Detalhamento continuava descrevendo a ideia original, e quem lia o doc não sabia qual das duas valia.
+- **Do Brain, não do agente.** A linha sai do ledger (`opportunity.added`, `updated` com título novo ou nota do dono, `status`, `promoted`), como o resto do Resumo: alterou no Brain, altera no doc. O Detalhamento continua de quem edita no Drive.
+- **Docs já escritos.** `oppdrive upgrade OPP-#### --doc-json …` insere a linha nova abaixo de "Sugestão" e põe o título do doc num intervalo nomeado, sem tocar no Detalhamento; o `status` lista `upgrade` por OPP e o `--pending` conta. Até o upgrade, o `sync` escreve só os campos que o doc tem, em vez de falhar com `named range not found`.
+- **Testes.** A evolução de uma OPP reformulada, anotada e promovida; o `sync` de um doc do template anterior; o `upgrade` inserindo a linha no lugar certo sem apagar nada e registrando só o que escreveu.
+
 ## 2.68.0 — Conta dedicada do claude para o cérebro
 
 > Resumo: O cérebro pode usar uma conta do claude só dele. Com `[runner].claude_config_dir`, o noturno, a sonda do `doctor`, as ações ⚡ do TUI e o painel rodam o claude com a pasta de configuração e o login dessa conta. O terminal segue na conta de sempre. Quem tem os conectores do Drive e do Slack numa conta e usa outra no dia a dia não precisa mais trocar de login.
