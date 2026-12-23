@@ -17,6 +17,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -56,6 +57,14 @@ SLACK_PLACEHOLDERS = {"seu-workspace", "workspace", "example", "acme", "empresa"
 
 # ── git ─────────────────────────────────────────────────────────────────────
 GIT_TIMEOUT_S = 600
+# Espera antes de cada nova tentativa do fetch quando a REDE falha: o computador que acabou de acordar leva alguns
+# segundos para ter DNS. Só o `brain update` espera; as outras leituras falham na hora.
+FETCH_RETRY_WAITS_S = (2, 4, 8)
+# Estes textos vêm do curl e do ssh (o git não os traduz). Credencial, 403/404 e branch inexistente ficam de fora.
+_NO_DNS = re.compile(r"could not resolve (?:host|proxy)|temporary failure in name resolution"
+                     r"|name or service not known|nodename nor servname", re.I)
+_NO_NET = re.compile(r"network is (?:unreachable|down)|no route to host|failed to connect to|couldn't connect to server"
+                     r"|(?:connection|operation|resolving) timed out|connection (?:reset|refused)", re.I)
 
 
 def _git(root: Path, *args: str, check: bool = True, raw: bool = False,
@@ -144,8 +153,41 @@ def _show(name: str) -> str:
     return name.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
+def _network_failure(err: str) -> str | None:
+    """Por que a rede falhou, em português; None quando a falha do git não é de rede."""
+    if _NO_DNS.search(err):
+        return "o endereço do repositório não foi encontrado"
+    if _NO_NET.search(err):
+        return "o servidor do repositório não respondeu"
+    return None
+
+
+def _fetch(git_fn, root: Path, remote: str, branch: str, waits: tuple[int, ...] = ()) -> None:
+    """Fetch do branch. Falha de rede: tenta de novo após cada espera de `waits` e, se persistir, explica em
+    português. Qualquer outra falha sobe na hora, com a mensagem do git."""
+    # refspec explícito: clones feitos com `git remote add` não têm remote.origin.fetch, e aí o
+    # fetch simples só atualizaria FETCH_HEAD (origin/<branch> ficaria velho e ahead/behind mentiria)
+    refspec = f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}"
+    for wait in (*waits, None):
+        r = git_fn(root, "fetch", remote, refspec, check=False)
+        if r.returncode == 0:
+            return
+        err = (r.stderr or r.stdout).strip()
+        why = _network_failure(err)
+        if why is None:
+            raise util.BrainError(f"fetch de {remote}/{branch} falhou: {err}", 4)
+        if wait is None:
+            tried = f" depois de {len(waits) + 1} tentativas" if waits else ""
+            raise util.BrainError(f"sem conexão no momento: {why}{tried}. "
+                                  "Nada foi alterado. Confira a internet; se ela estiver funcionando, "
+                                  "abra o Brain de novo e repita.", 4)
+        # stderr: não suja a saída do comando, e a ponte do painel mostra a linha na hora
+        print(f"⚠ sem resposta da rede; nova tentativa em {wait}s", file=sys.stderr, flush=True)
+        time.sleep(wait)
+
+
 def _prepare(inst: config.Instance, remote: str | None, branch: str | None, fetch: bool = True,
-             require_ref: bool = True, git=None) -> tuple[str, str, str | None]:
+             require_ref: bool = True, git=None, waits: tuple[int, ...] = ()) -> tuple[str, str, str | None]:
     """Valida o repo e devolve (remote, branch, ref). Faz fetch; sem rede, ref pode ser None se não for exigida."""
     git_fn = git or _git
     root = inst.root
@@ -164,11 +206,7 @@ def _prepare(inst: config.Instance, remote: str | None, branch: str | None, fetc
                               + ", ".join(_show(p) for p in private[:5])
                               + " — `git rm --cached` neles antes de continuar", 4)
     if fetch:
-        # refspec explícito: clones feitos com `git remote add` não têm remote.origin.fetch, e aí o
-        # fetch simples só atualizaria FETCH_HEAD (origin/<branch> ficaria velho e ahead/behind mentiria)
-        r = git_fn(root, "fetch", remote, f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}", check=False)
-        if r.returncode != 0:
-            raise util.BrainError(f"fetch de {remote}/{branch} falhou: {(r.stderr or r.stdout).strip()}", 4)
+        _fetch(git_fn, root, remote, branch, waits)
     ref = f"{remote}/{branch}"
     if git_fn(root, "rev-parse", "--verify", "--quiet", ref, check=False).returncode != 0:
         if require_ref:
@@ -492,7 +530,7 @@ def update(inst: config.Instance, check: bool = False, rebase: bool = False,
     git_fn = git or _git
     run_fn = run or subprocess.run
     root = inst.root
-    remote, branch, ref = _prepare(inst, remote, branch, git=git_fn)
+    remote, branch, ref = _prepare(inst, remote, branch, git=git_fn, waits=FETCH_RETRY_WAITS_S)
     ahead, behind = _ahead_behind(root, ref, git=git_fn)
     # Melhoria local = o que mudou desde o ponto em que este clone se separou do remoto. Contra o próprio `ref`, um
     # clone só ATRASADO contava como "alterado" cada arquivo que o remoto mudou (\"48 arquivo(s)\" num clone limpo).

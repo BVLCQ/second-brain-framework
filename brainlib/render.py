@@ -210,8 +210,8 @@ def ensure_bridge(brain, port: int = 8787, wait_s: float = 3.0) -> str | None:
     É o `./brain serve` de sempre, só não fazendo o dono lembrar dele."""
     try:
         from .serve import live_panel_url, stop_stale
-        if stop_stale(brain.inst):                         # ponte de uma versão anterior: troca pela atual
-            print("↻ a ponte do painel era de uma versão anterior — reiniciando")
+        if stop_stale(brain.inst):                         # ponte de versão ou sessão anterior: troca pela atual
+            print("↻ a ponte do painel era de uma versão ou sessão anterior — reiniciando")
         live = live_panel_url(brain.inst)
     except Exception:                                      # noqa: BLE001 — abrir o painel nunca falha por isso
         live = None
@@ -264,7 +264,7 @@ def open_dashboard(brain, panel: str = "execucao", spawn: bool = True) -> None:
         from .serve import live_panel_url, stop_stale
         restarted = bool(spawn and stop_stale(brain.inst))
         if restarted:
-            print("↻ a ponte do painel era de uma versão anterior — reiniciando")
+            print("↻ a ponte do painel era de uma versão ou sessão anterior — reiniciando")
         already = None if restarted else live_panel_url(brain.inst)
         live = already or (ensure_bridge(brain) if spawn else None)
         focus_only, keep_route = bool(already), not already
