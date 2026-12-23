@@ -1370,19 +1370,52 @@ def live_url_file(inst) -> Path:
     return inst.logs / "serve.json"
 
 
+def _etime_s(text: str) -> int:
+    """`[[dd-]hh:]mm:ss` do ps em segundos: a duração não depende de idioma nem de fuso, ao contrário do `lstart`."""
+    days, _, clock = text.strip().rpartition("-")
+    total = 0
+    for part in clock.split(":"):
+        total = total * 60 + int(part)
+    return total + int(days or 0) * 86400
+
+
+def _from_past_session(pid: int) -> bool:
+    """A ponte é de antes do login atual no Mac? O processo destacado sobrevive ao logout, mas pode perder os serviços
+    da sessão que acabou — DNS e chaveiro: o fetch não acha o servidor e o agente aparece sem login. Compara a
+    idade da ponte com a do `loginwindow` do usuário, que nasce e morre com a sessão. Na dúvida, False."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        out = subprocess.run(["ps", "-axo", "uid=,pid=,etime=,comm="], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=5).stdout
+        bridge = session = None
+        for ln in out.splitlines():
+            cols = ln.split(None, 3)
+            if len(cols) < 4:
+                continue
+            if int(cols[1]) == pid:
+                bridge = _etime_s(cols[2])
+            elif int(cols[0]) == os.getuid() and cols[3].rstrip().endswith("/loginwindow"):
+                session = _etime_s(cols[2])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return bridge is not None and session is not None and bridge > session
+
+
 def stop_stale(inst) -> bool:
-    """A ponte no ar é de outra versão do código (ficou rodando de antes de um `brain update`)? Encerra — quem chama
-    sobe a nova. Só mata o pid anotado se o processo for mesmo um `brain serve`. True se encerrou uma."""
+    """A ponte no ar é de outra versão do código (ficou rodando de antes de um `brain update`) ou de uma sessão
+    anterior do Mac? Encerra — quem chama sobe a nova. Só mata o pid anotado se o processo for mesmo um
+    `brain serve`. True se encerrou uma."""
     import signal
-    import subprocess
-    import time
     f = live_url_file(inst)
     try:
         row = json.loads(f.read_text(encoding="utf-8"))
         pid = int(row["pid"])
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    if row.get("version") == __version__ or not live_panel_url(inst):
+    if row.get("version") == __version__ and not _from_past_session(pid):
+        return False
+    if not live_panel_url(inst):
         return False
     try:
         cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True,

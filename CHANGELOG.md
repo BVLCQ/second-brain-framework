@@ -1,3 +1,13 @@
+## 2.69.3 — "Atualizar agora" atualiza os dados, e a falta de internet é explicada
+
+> Resumo: O botão "Atualizar agora" da faixa de dados desatualizados passa a puxar as fontes e processar a inbox. Antes ele atualizava o framework, e os dados continuavam velhos. Quando a internet falha na atualização do framework, o cérebro tenta de novo sozinho e, se não der, avisa em português. E abrir o Brain troca sozinho a ponte que sobrou de um login anterior do Mac, que podia ficar sem rede e sem a conta do agente.
+
+- **Botão da faixa.** Chama o `/update` do agente, o mesmo da paleta de comandos, e fica travado enquanto a rodada anda. A atualização do framework continua no selo da versão.
+- **Nova tentativa.** Em falha de rede, o `update` espera 2, 4 e 8 segundos entre as tentativas: o computador que acabou de acordar leva alguns segundos para ter DNS. Credencial recusada ou branch inexistente continuam falhando na hora, com a mensagem do git.
+- **Mensagem.** "Sem conexão no momento", com o motivo e o que fazer, no lugar do erro cru do git. O painel não repete mais "ERRO:" ao lado do ✗.
+- **Ponte de sessão anterior.** A ponte do painel sobrevive ao logout, mas pode perder o DNS e o chaveiro da sessão que acabou: o GitHub "não existe" e o agente aparece sem login. Abrir o Brain já trocava a ponte de outra versão; agora troca também a que é mais velha que o login atual (só no macOS).
+- **Testes.** Rede que volta na segunda tentativa, rede que não volta, falha que não é de rede, o clique na faixa chamando o agente sem tocar na atualização do framework, e a ponte mais velha que o login sendo trocada sem encerrar processo alheio.
+
 ## 2.69.2 — O Cursor no painel passa da pergunta de confiança do diretório
 
 > Resumo: Escolher o Cursor como agente no painel ou no TUI não para mais na pergunta "você confia neste diretório?". O cérebro responde essa pergunta sozinho, porque a pasta já é a do cérebro. Continua sem liberar todo comando.

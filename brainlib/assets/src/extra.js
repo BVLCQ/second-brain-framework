@@ -4961,7 +4961,8 @@ window.exitOnboarding = exitOnboarding;
     const log = document.getElementById("newslog");
     if (!log) return;
     log.hidden = false;
-    const rows = (lines || []).map(ln => {
+    const rows = (lines || []).map(raw => {
+      const ln = raw.replace(/^ERRO:\s*/, "");          // o ✗ já diz que é erro
       const cls = ln.startsWith("✓") ? "ok" : (ln.startsWith("✗") || ln.startsWith("⚠") ? "err" : "dim");
       const pref = (ln.startsWith("✓") || ln.startsWith("✗") || ln.startsWith("⚠"))
         ? ""
@@ -5045,6 +5046,16 @@ window.exitOnboarding = exitOnboarding;
     };
     updatePoll = setTimeout(tick, 500);
   }
+  // Faixa de dados desatualizados: puxa as fontes e processa a inbox (/update do agente).
+  document.addEventListener("click", async e => {
+    const trg = e.target.closest("[data-agent-update]");
+    if (!trg || trg.disabled) return;
+    e.preventDefault();
+    if (!LIVE) { toast("Abra o aplicativo Brain para atualizar."); return; }
+    trg.disabled = true;
+    try { await runAgent("update", "", "atualizar tudo", "/update"); }
+    finally { trg.disabled = false; }
+  });
   document.addEventListener("click", async e => {
     const trg = e.target.closest("[data-brain-update]");
     if (!trg) return;

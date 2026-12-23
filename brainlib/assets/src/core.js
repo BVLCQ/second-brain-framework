@@ -306,7 +306,8 @@ function renderFreshBanner(f, sum){
     '<div class="fresh-banner-text"><strong>⚠ ' + esc(sum.banner) + "</strong>" +
     (detail ? '<span class="muted small">' + esc(detail) + "</span>" : "") + "</div>" +
     '<div class="fresh-banner-actions">' +
-    '<button type="button" class="btn primary" data-brain-update="1"><span class="only-live">Atualizar agora</span><span class="only-portrait">Abrir o Brain</span></button>' +
+    // a faixa fala dos DADOS: o botão roda o /update do agente, não a atualização do framework (essa é a da versão)
+    '<button type="button" class="btn primary" data-agent-update="1"><span class="only-live">Atualizar agora</span><span class="only-portrait">Abrir o Brain</span></button>' +
     '<button type="button" class="btn" id="fresh-health-btn">Ver saúde</button>' +
     '<button type="button" class="btn ghost" id="fresh-dismiss-btn" aria-label="Dispensar por hoje">Dispensar hoje</button>' +
     "</div></section>";

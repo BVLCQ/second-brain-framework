@@ -168,7 +168,7 @@ class PanelFreshnessBriefTests(unittest.TestCase):
         self.assertIn("f.thresholds", core_js)
         self.assertIn("f.stale", core_js)
         self.assertIn('"brain.freshness.dismissed"', core_js)
-        self.assertIn('data-brain-update="1"', core_js)
+        self.assertIn('data-agent-update="1"', core_js)
         self.assertIn('go("cfg/saude")', core_js)
         self.assertNotIn("brain update", core_js)
         self.assertNotIn("brain update", extra_js)
@@ -427,7 +427,9 @@ console.log(JSON.stringify({
         self.assertTrue(res["badge3d"]["warn"])
         self.assertIn('id="freshbanner"', res["html3d"])
         self.assertIn("Última atualização há 3 dias — &#39;não consta&#39; pode ser falso negativo.", res["html3d"])
-        self.assertIn('data-brain-update="1"', res["html3d"])
+        self.assertIn('data-agent-update="1"', res["html3d"])      # os DADOS estão velhos: /update do agente
+        banner = res["html3d"].split('id="freshbanner"', 1)[1].split("</section>", 1)[0]
+        self.assertNotIn("data-brain-update", banner)              # e não a atualização do framework
         self.assertIn('<span class="only-live">Atualizar agora</span>', res["html3d"])
         self.assertIn('<span class="only-portrait">Abrir o Brain</span>', res["html3d"])
         self.assertIn('id="fresh-health-btn"', res["html3d"])
