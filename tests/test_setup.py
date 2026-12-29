@@ -871,6 +871,26 @@ class DockerEnsureTests(unittest.TestCase):
         self.assertTrue(any("OrbStack instalado" in s for s in ui.said))
         self.assertTrue(any("runtime de contêiner no ar" in s for s in ui.said))
 
+    def test_ensure_mac_em_segundo_plano_abre_o_app_em_vez_do_orb_start(self):
+        """A ponte religada pelo watchdog roda na prioridade 4: `orb start` a passaria para a VM; o `open` não."""
+        from unittest import mock
+        for pri, want in (("4", ["open", "-a", "OrbStack"]), ("31", ["/usr/local/bin/orb", "start"])):
+            calls: list = []
+
+            def fake_run(cmd, cwd=None, timeout=120):
+                if cmd[0] == "/bin/ps":
+                    return 0, pri
+                calls.append(cmd)
+                return 0, "ok"
+
+            with self.subTest(pri=pri), \
+                    mock.patch.object(util, "on_macos", return_value=True), \
+                    mock.patch.object(setup, "docker_installed", return_value=True), \
+                    mock.patch.object(setup, "docker_available", side_effect=lambda: bool(calls)):
+                self.assertTrue(setup.docker_ensure(ScriptedUI([]), run=fake_run,
+                                                    which=lambda c: {"orb": "/usr/local/bin/orb"}.get(c)))
+                self.assertEqual(calls, [want])
+
     def test_ensure_mac_sem_brew_da_receita_e_nada_executa(self):
         from unittest import mock
         calls: list = []

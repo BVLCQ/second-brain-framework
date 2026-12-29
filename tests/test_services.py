@@ -163,6 +163,82 @@ class NightlyTests(unittest.TestCase):
             self.assertIn("temporária", row["detail"])
 
 
+class OrbStackPriorityTests(unittest.TestCase):
+    """A VM do OrbStack herda a prioridade de quem a liga. Ligada pelo watchdog (`ProcessType: Background`), ela ficou
+    na prioridade 4 e todo contêiner rodou umas 15 vezes mais devagar por 13 horas (2026-12-28)."""
+
+    def _ensure(self, reason, *, pri="31", platform="darwin", docker=lambda calls: False):
+        with tempfile.TemporaryDirectory() as td:
+            b = _brain(Path(td))
+            config.set_keys(b.inst, "memory", {"embeddings_provider": "fireworks"})
+            b.inst = config.load(b.inst.root)
+            calls = []
+
+            def run(cmd, *_a, **_k):
+                calls.append(cmd)
+                return (0, f" {pri}\n") if cmd[0] == "/bin/ps" else (0, "")
+
+            probes = {"docker": lambda: docker(calls), "hindsight": lambda: False}
+            with mock.patch.object(sys, "platform", platform), \
+                    mock.patch.object(services, "PAUSE", Path(td) / "sem-pausa"), \
+                    mock.patch.object(services, "shutil_which_orb", return_value=True), \
+                    mock.patch("brainlib.setup.docker_installed", return_value=True):
+                row = services.ensure(b.inst, reason=reason, probes=probes, run=run,
+                                      sleep=lambda _s: calls.append(["sleep"]), waits=3)
+            return row["deps"]["docker"], calls
+
+    def _starts(self, calls):
+        return [c for c in calls if Path(c[0]).name in ("orb", "orbctl", "open")]
+
+    def test_background_reasons_never_start_the_vm(self):
+        for reason in ("watchdog", "nightly"):
+            with self.subTest(reason=reason):
+                dep, calls = self._ensure(reason)
+                self.assertEqual(self._starts(calls), [])
+                self.assertEqual(dep["state"], "failed")
+                self.assertIn("abra o OrbStack", dep["detail"])
+
+    def test_the_person_still_starts_it(self):
+        for reason in ("open", "cli", "update"):
+            with self.subTest(reason=reason):
+                dep, calls = self._ensure(reason, docker=lambda c: ["orbctl", "start"] in c)
+                self.assertEqual(self._starts(calls), [["orbctl", "start"]])
+                self.assertEqual(dep["state"], "ready")
+
+    def test_a_bridge_revived_by_the_watchdog_does_not_start_it_either(self):
+        # a ponte sobe com reason="open", mas herdou a prioridade 4 do watchdog
+        dep, calls = self._ensure("open", pri="4")
+        self.assertEqual(self._starts(calls), [])
+        self.assertEqual(dep["state"], "failed")
+
+    def test_watchdog_waits_for_an_orbstack_that_is_coming_up_on_its_own(self):
+        dep, calls = self._ensure("watchdog", docker=lambda c: ["sleep"] in c)
+        self.assertEqual(self._starts(calls), [])
+        self.assertEqual(dep["state"], "ready")
+
+    def test_linux_keeps_its_own_message(self):
+        dep, calls = self._ensure("watchdog", platform="linux")
+        self.assertEqual(self._starts(calls), [])
+        self.assertNotIn("OrbStack", dep["detail"])
+
+    def test_unreadable_priority_counts_as_normal(self):
+        with mock.patch.object(sys, "platform", "darwin"):
+            for answer in ((1, ""), (0, ""), (0, "ok"), (0, "31")):
+                self.assertFalse(util.background_priority(lambda _cmd, a=answer: a))
+            self.assertTrue(util.background_priority(lambda _cmd: (0, "  4\n")))
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertFalse(util.background_priority(lambda _cmd: self.fail("não pergunta fora do macOS")))
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("taskpolicy"), "taskpolicy só no macOS")
+    def test_real_background_process_is_recognized(self):
+        import subprocess
+        code = ("from brainlib import decider, util; "
+                "print(util.background_priority(decider._default_run))")
+        out = subprocess.run(["taskpolicy", "-b", sys.executable, "-c", code], cwd=ROOT,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), "True", out.stderr)
+
+
 class StackMapTests(unittest.TestCase):
     def test_required_follows_memory(self):
         self.assertEqual(services.required({"engine": "none"}), [])

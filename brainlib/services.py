@@ -230,7 +230,9 @@ def _one(inst, name: str, mem: dict, *, probes, run, install: bool, nightly: boo
     if name == "lmstudio":
         return _restart_lmstudio(inst, run=run, probes=probes, sleep=sleep, waits=waits, pause=pause)
     if name == "docker":
-        return _restart_docker(inst, run=run, probes=probes, sleep=sleep, waits=waits, pause=pause)
+        background = nightly or reason == "watchdog" or util.background_priority(run)
+        return _restart_docker(inst, run=run, probes=probes, sleep=sleep, waits=waits, pause=pause,
+                               background=background)
     if name == "hindsight":
         lms_up = True
         if mem.get("embeddings_provider", "local") == "local":
@@ -278,15 +280,27 @@ def _restart_lmstudio(inst, *, run, probes, sleep, waits: int, pause: float = 5)
     return {"state": "failed", "detail": "LM Studio não respondeu em :1234"}
 
 
-def _restart_docker(inst, *, run, probes, sleep, waits: int, pause: float = 5) -> dict:
+def _restart_docker(inst, *, run, probes, sleep, waits: int, pause: float = 5, background: bool = False) -> dict:
+    """`background`: quem chama roda em segundo plano (watchdog, noturno, ponte que o watchdog religou).
+
+    No macOS a VM do OrbStack herdaria essa prioridade e todo contêiner ficaria umas 15 vezes mais lento até alguém
+    reiniciar o OrbStack. Então aqui só se espera, porque no login ele pode estar subindo sozinho, e se avisa.
+    `open -a OrbStack` não herda, mas com o app já aberto e só a VM caída nada garante que ele a religue.
+    """
     from . import setup
     if not setup.docker_installed():
         return {"state": "failed",
                 "detail": "runtime de contêiner ausente — brain setup --only memoria instala"}
-    if sys.platform == "darwin" and shutil_which_orb():
+    held = background and sys.platform == "darwin"
+    if sys.platform == "darwin" and not held and shutil_which_orb():
         run(["orbctl", "start"])
     if _wait(probes["docker"], sleep, waits, pause):
         return {"state": "ready", "detail": "runtime no ar"}
+    if held:
+        _log(inst, "docker: parado — não ligo o OrbStack em segundo plano (a VM ficaria lenta)")
+        return {"state": "failed",
+                "detail": "OrbStack parado — abra o OrbStack ou rode `brain services ensure` no terminal "
+                          "(em segundo plano o Brain não liga: a VM ficaria lenta)"}
     return {"state": "failed", "detail": "runtime de contêiner não subiu"}
 
 
