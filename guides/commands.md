@@ -1205,6 +1205,9 @@ lê, julga e mostra; o `brain` valida e grava.
 Específicos desta instalação (OrbStack + LM Studio + decisor local + watchdog). O `brain setup`
 (passo memória) instala o watchdog; ele chama `brain services ensure`, a mesma função que abre o
 painel, a TUI e o noturno. `~/.brain-watchdog-off` pausa tudo. O noturno só religa — não instala.
+No macOS, o watchdog e o noturno não ligam o OrbStack: a VM herdaria a prioridade de segundo plano e os
+contêineres ficariam lentos até alguém reiniciá-lo. Eles avisam que está parado; abra o OrbStack ou rode
+`brain services ensure` no terminal.
 
 | O quê | Comando |
 |---|---|

@@ -271,7 +271,8 @@ def docker_ensure(ui, run=_run, which=shutil.which, fetch=None,
             ui.say("✓ OrbStack instalado")
         ui.say("subindo o OrbStack (a primeira abertura leva alguns segundos)…")
         orb = which("orb") or (_ORB_APP / "Contents" / "MacOS" / "OrbStack")
-        code, out = run([str(orb), "start"], timeout=120)
+        # ponte religada pelo watchdog: `orb start` daqui deixaria a VM na prioridade dele; o `open` não herda
+        code = 1 if util.background_priority(run) else run([str(orb), "start"], timeout=120)[0]
         if code != 0:
             code, out = run(["open", "-a", "OrbStack"], timeout=60)
         if code != 0 and not docker_available():

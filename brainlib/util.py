@@ -290,6 +290,20 @@ def is_nightly() -> bool:
     return _env_flag("BRAIN_NIGHTLY")
 
 
+def background_priority(run) -> bool:
+    """Este processo está na prioridade de segundo plano do macOS (4)? `run(cmd) -> (código, saída)`.
+
+    Todo filho herda essa prioridade e fica nela mesmo depois que o pai termina, e `taskpolicy -B` não a tira.
+    Quem vai ligar algo que continua no ar (a VM do OrbStack) pergunta antes. Na dúvida, False."""
+    if not on_macos():
+        return False
+    code, out = run(["/bin/ps", "-o", "pri=", "-p", str(os.getpid())])
+    try:
+        return code == 0 and int(out) <= 4
+    except ValueError:
+        return False
+
+
 def is_agent() -> bool:
     """`BRAIN_AGENT` ligado? Subprocesso do agente não aprova, não responde pelo dono e não aplica `brain update`.
 

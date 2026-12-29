@@ -1,3 +1,13 @@
+## 2.69.4 — O watchdog não liga mais o OrbStack em segundo plano
+
+> Resumo: Quando o OrbStack caía, a conferência automática de 5 em 5 minutos o ligava de novo numa prioridade baixa do macOS, e tudo que roda em contêiner ficava umas 15 vezes mais lento até alguém reiniciar o OrbStack. Agora ela só avisa que ele está parado. Rodar a conferência no terminal ou configurar a memória continua ligando o OrbStack.
+
+- **Por quê.** No macOS, o filho de um job `ProcessType: Background` herda a prioridade 4 e fica nela mesmo depois que o job termina. O `orbctl start` do watchdog passava essa prioridade para a VM.
+- **O que muda.** Com motivo `watchdog` ou `nightly`, ou em qualquer processo que já esteja na prioridade 4, o `services ensure` não roda `orbctl start`. Ele espera o OrbStack que esteja subindo sozinho e, se não vier, grava "OrbStack parado" com o que fazer.
+- **Ponte religada pelo watchdog.** Ela herda a prioridade dele e, ao subir, confere os serviços com motivo `open`: também não liga o OrbStack. Se a pessoa configura a memória por essa ponte, o Brain usa `open -a OrbStack`, que não herda a prioridade, no lugar de `orb start`.
+- **Por que não `open` sempre.** Ele não herda a prioridade, mas com o app do OrbStack já aberto e só a VM caída, como em 28/12, nada garante que a religue.
+- **Testes.** Motivos de segundo plano sem ligar, motivos da pessoa ligando, ponte em prioridade 4, OrbStack que sobe sozinho durante a espera, Linux sem mudança e a detecção num processo real com `taskpolicy -b`.
+
 ## 2.69.3 — "Atualizar agora" atualiza os dados, e a falta de internet é explicada
 
 > Resumo: O botão "Atualizar agora" da faixa de dados desatualizados passa a puxar as fontes e processar a inbox. Antes ele atualizava o framework, e os dados continuavam velhos. Quando a internet falha na atualização do framework, o cérebro tenta de novo sozinho e, se não der, avisa em português. E abrir o Brain troca sozinho a ponte que sobrou de um login anterior do Mac, que podia ficar sem rede e sem a conta do agente.
