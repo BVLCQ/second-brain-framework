@@ -5,7 +5,9 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -237,6 +239,68 @@ class OrbStackPriorityTests(unittest.TestCase):
         out = subprocess.run(["taskpolicy", "-b", sys.executable, "-c", code], cwd=ROOT,
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), "True", out.stderr)
+
+
+class DeciderKeyProbeTests(unittest.TestCase):
+    """O decisor no MLX responde 401 a todo pedido sem a chave, inclusive `/health`. A sonda sem
+    chave via um servidor saudável como caído, e o watchdog o reiniciava a cada rodada."""
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.b = _brain(Path(td.name))
+        config.set_keys(self.b.inst, "memory",
+                        {"decision_provider": "local", "embeddings_provider": "fireworks"})
+        self.b.inst = config.load(self.b.inst.root)
+        h = decider.home(self.b.inst)
+        (h / "venv").mkdir(parents=True)
+        (h / "model").mkdir()
+        (h / "kind").write_text("mlx\n", encoding="utf-8")
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                ok = self.headers.get("Authorization") == "Bearer bdk_teste"
+                self.send_response(200 if ok else 401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_a):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self._stop)
+        patch = mock.patch.object(decider, "HOST_URL", f"http://127.0.0.1:{self.server.server_port}")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _stop(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+
+    def _ensure(self):
+        probes = {**services._default_probes(self.b.inst),
+                  "docker": lambda: True, "hindsight": lambda: True, "lmstudio": lambda: True}
+        with mock.patch.object(decider, "_start_unit") as start:
+            row = services.ensure(self.b.inst, reason="watchdog", probes=probes,
+                                  run=lambda cmd: (0, ""), sleep=lambda _s: None, waits=1)
+        return row["deps"]["decider"]["state"], start.call_count
+
+    def test_servidor_que_exige_a_chave_aparece_pronto_e_nao_e_religado(self):
+        decider.write_key(self.b.inst, "bdk_teste")
+        self.assertEqual(self._ensure(), ("ready", 0))
+
+    def test_chave_trocada_ou_ausente_religa(self):
+        self.assertEqual(self._ensure(), ("failed", 1))
+        decider.write_key(self.b.inst, "bdk_outra")
+        self.assertEqual(self._ensure(), ("failed", 1))
+
+    def test_servidor_fora_do_ar_religa(self):
+        decider.write_key(self.b.inst, "bdk_teste")
+        self._stop()
+        self.assertEqual(self._ensure(), ("failed", 1))
 
 
 class StackMapTests(unittest.TestCase):
