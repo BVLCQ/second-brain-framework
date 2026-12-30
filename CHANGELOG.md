@@ -1,3 +1,11 @@
+## 2.69.5 — O watchdog não reinicia mais o decisor local que está funcionando
+
+> Resumo: No Mac, a conferência automática achava que o decisor local estava parado mesmo com ele funcionando, e o reiniciava a cada rodada. Enquanto ele subia de novo, as decisões da memória podiam falhar. Agora a conferência se identifica com a chave do decisor e só o religa quando ele não responde.
+
+- **Por quê.** O servidor do decisor no MLX exige a chave em todos os endereços, inclusive no `/health`. A conferência perguntava sem a chave, recebia 401 e tratava como fora do ar. No vLLM o `/health` é aberto, por isso o defeito só aparecia no Mac.
+- **O que muda.** A sonda do decisor manda a chave de `.decider/key`, lida a cada conferência. Um 401 com essa chave continua contando como fora: o servidor subiu com outra chave, e religar faz ele reler o arquivo.
+- **Testes.** Um servidor local que exige a chave: com a chave certa o decisor aparece pronto e nada é religado; com a chave trocada, sem chave ou com a porta fechada, ele é religado.
+
 ## 2.69.4 — O watchdog não liga mais o OrbStack em segundo plano
 
 > Resumo: Quando o OrbStack caía, a conferência automática de 5 em 5 minutos o ligava de novo numa prioridade baixa do macOS, e tudo que roda em contêiner ficava umas 15 vezes mais lento até alguém reiniciar o OrbStack. Agora ela só avisa que ele está parado. Rodar a conferência no terminal ou configurar a memória continua ligando o OrbStack.

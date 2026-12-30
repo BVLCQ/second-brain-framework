@@ -116,13 +116,23 @@ def _write_status(inst, row: dict) -> dict:
     return row
 
 
-def _get(url: str, timeout: float = 3) -> bool:
+def _get(url: str, timeout: float = 3, key: str = "") -> bool:
     try:
         req = urllib.request.Request(url, method="GET")
+        if key:
+            req.add_unredirected_header("Authorization", f"Bearer {key}")
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return int(getattr(r, "status", 200)) < 400
     except (OSError, ValueError):
         return False
+
+
+def _decider_up(inst) -> bool:
+    """O decisor no MLX pede a chave até no `/health`. Sem ela a resposta é 401 e um servidor
+    saudável parece caído. 401 com a chave do arquivo continua valendo como fora: o servidor está
+    com outra chave, e religar faz ele reler o arquivo."""
+    key = decider.read_key(inst) if inst is not None else ""
+    return _get(decider.HOST_URL + "/health", key=key) or _get(decider.HOST_URL + "/v1/models", key=key)
 
 
 def _default_probes(inst=None) -> dict:
@@ -134,7 +144,7 @@ def _default_probes(inst=None) -> dict:
         "lmstudio": lambda: setup.lmstudio_up(cfg),
         "docker": setup.docker_available,
         "hindsight": lambda: _get(base + "/health"),
-        "decider": lambda: _get(decider.HOST_URL + "/health") or _get(decider.HOST_URL + "/v1/models"),
+        "decider": lambda: _decider_up(inst),
     }
 
 
